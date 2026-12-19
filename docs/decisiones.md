@@ -371,3 +371,117 @@ Valores por defecto adoptados sin consulta:
 - Si el archivo de salida ya existe, se sobrescribe.
 - Las opciones no admiten abreviaturas (`--desv` no vale), para que añadir
   opciones más adelante no rompa scripts.
+
+## D10 — Versión para GitHub Actions con página web
+
+**Decisión:** los cálculos corren en GitHub Actions y una página estática los
+lanza:
+
+1. **Extraer** (`extraer.yml`): recibe los links de los repositorios, los clona
+   y guarda por cada unidad su árbol de control (D3) y su grafo de datos (D11)
+   en un JSON, que queda como artefacto del run.
+2. **Comparar** (`comparar.yml`): toma una extracción ya hecha (por el id de
+   su run) y un JSON de criterios (D13), genera el reporte y lo publica (D14).
+   Separar los pasos permite probar varias combinaciones de criterios sin
+   volver a clonar.
+3. **Página** (`web/`): formulario para los links y constructor de criterios.
+   Lanza los workflows con la API REST (`workflow_dispatch`) usando un token
+   de grano fino del usuario (permiso *Actions* de lectura y escritura sobre
+   el repositorio), que solo vive en el navegador y solo se envía a
+   `api.github.com`. Sigue el estado de los runs y lista los reportes.
+
+*Descartadas:* una página que abre issues prellenados (sin token, pero rígida
+para repetir comparaciones) y usar solo el formulario *Run workflow* de la
+pestaña Actions.
+
+**Consecuencias:**
+- Un `workflow_dispatch` solo se puede lanzar si el workflow existe en la
+  rama por defecto: el flujo completo se prueba después de fusionar.
+- La API no devuelve el id del run lanzado; la página manda un identificador
+  de solicitud que el workflow pone en su `run-name`, y lo busca ahí.
+- Los repositorios privados de los alumnos se pueden clonar si el repositorio
+  de ejecución tiene el secreto `PLAGIO_TOKEN`; si no, solo los públicos.
+- Las entradas de los formularios nunca se interpolan en comandos de shell:
+  pasan por variables de entorno y archivos, para evitar inyecciones.
+
+## D11 — Grafo de datos
+
+**Decisión:** por cada unidad (D4), un grafo dirigido de dependencias de datos:
+- **Nodos:** las sentencias que leen o escriben datos, etiquetadas por su
+  tipo (`ASSIGN`, `AUG_ASSIGN`, `CALL`, `EXPR`, `RETURN`, `RAISE`, `DEL`,
+  `ASSERT`, `PARAM`, `IF`, `WHILE`, `FOR`, `WITH`, `EXCEPT`, `MATCH`,
+  `CASE`, `DEF`, `CLASS`), nunca por los nombres de las variables. Las
+  cabeceras de las sentencias compuestas (la condición de un `if`, el
+  objetivo e iterable de un `for`...) son un nodo; su cuerpo, otros.
+- **Aristas:** de la sentencia que define un nombre a cada sentencia que lo
+  usa, según el `ScopeProvider` de LibCST (previsto en D2). LibCST enlaza cada
+  uso con las definiciones del mismo nombre que lo preceden en el código, o
+  con todas si el uso está en una función anidada; un `x += 1` cuenta además
+  como uso de las otras definiciones de `x`.
+- **Fuera del grafo:** importaciones, docstrings, `pass`, `...`, `global` y
+  `nonlocal` (no aportan lógica propia), los bucles sobre sí misma y las
+  aristas entre unidades distintas.
+
+**Consecuencias:** el grafo no es sensible al flujo (no calcula definiciones
+alcanzables sobre un grafo de control), y los atributos (`self.x`) no se
+siguen como variables. Ambas cosas quedan como mejora posible.
+
+## D12 — Distancias del grafo de datos
+
+**Decisión:** dos criterios, que se eligen en la cascada (D13):
+- **`datos-wl`, Weisfeiler–Lehman** (Shervashidze et al., 2011): cada nodo se
+  re-etiqueta 2 veces con su etiqueta y las de sus vecinos de entrada y de
+  salida (con un hash estable, BLAKE2), y se compara el multiconjunto de
+  etiquetas: `Σ min / Σ max`. Lineal en el tamaño del grafo: buen primer
+  filtro.
+- **`datos-ged`, edición aproximada** (Riesen y Bunke, 2009): se asignan los
+  nodos con el algoritmo húngaro sobre una matriz de costes que incluye la
+  diferencia de grado de entrada y de salida, y se cuenta el coste real de
+  esa asignación (nodos y aristas), que es una cota superior de la distancia
+  de edición. Similitud `max(0, 1 − d / max(|V|+|E|))`. O(n³) por par de
+  unidades.
+
+*Descartadas:* solo una de las dos.
+
+## D13 — Combinación de criterios
+
+**Decisión:** una comparación sigue un plan en JSON:
+- **Etapas en cascada:** cada etapa calcula un criterio (`control`,
+  `datos-wl` o `datos-ged`) para las parejas que siguen vivas y las filtra
+  por una métrica (`similitud`, o `cobertura`, la mayor de las dos) con un
+  corte: `ninguno`, `absoluto` (≥ valor), `relativo` (> media + K·σ de esa
+  etapa, D7) o `mejores` (las N primeras).
+- **Orden final:** por la métrica de un criterio, o `ponderado`: media
+  ponderada de la similitud de varios criterios, que se calculan para las
+  parejas que superan todas las etapas.
+- **Tamaño mínimo:** se aplica al comparar, con la medida de cada criterio
+  (nodos del árbol de control o sentencias del grafo de datos), así que la
+  extracción guarda todas las unidades.
+- Se resaltan las parejas que superan todas las etapas con corte. El plan por
+  defecto (una etapa `control` con corte relativo de 2σ) reproduce el
+  comportamiento de D7.
+- La página ofrece presets (*Datos → Control*, *Solo control*...) y un modo
+  personalizado.
+
+*Descartadas:* solo cascada; solo media ponderada.
+
+**Consecuencia sobre D7:** ya no se resaltan por separado las celdas de
+cobertura; para buscar copias parciales se usa la métrica `cobertura`.
+
+## D14 — Publicación de los reportes
+
+**Decisión:** cada comparación publica su reporte en GitHub Pages, en la rama
+`gh-pages`: `reportes/<id del run>/index.html`, más un índice
+`reportes/indice.json` que la página lee sin token. La página misma también se
+publica en esa rama (workflow `pagina.yml`). El reporte queda además como
+artefacto del run.
+
+*Descartadas:* una rama de resultados leída con el token; solo artefactos.
+
+**Consecuencias:**
+- **Los reportes son públicos** si el sitio lo es (Pages privado solo existe en
+  GitHub Enterprise): cualquiera con el enlace ve el código y el ranking.
+- Hay que activar Pages una vez a mano: *Settings → Pages → Deploy from a
+  branch → `gh-pages` / root*.
+- Las publicaciones se serializan (`concurrency`) para que dos runs no choquen
+  al escribir en `gh-pages`.

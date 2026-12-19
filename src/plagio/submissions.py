@@ -17,7 +17,8 @@ from pathlib import Path
 
 import libcst as cst
 
-from plagio.builder import build_tree
+from plagio.builder import build_tree_from, parse_source
+from plagio.dataflow import build_data_graphs
 from plagio.units import DEFAULT_MIN_UNIT_SIZE, Unit, extract_units
 
 # Folders never searched, besides hidden ones (names starting with a dot).
@@ -45,6 +46,9 @@ class Submission:
     name: str
     files: tuple[SourceFile, ...]
     units: tuple[Unit, ...]
+    # Where it came from, for the report: a repository URL and its commit.
+    origin: str = ""
+    commit: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,9 +86,7 @@ def load_submissions(
         if _is_hidden_or_ignored(entry.name):
             continue
         if entry.is_dir():
-            submission = _load_submission(
-                entry.name, entry, _python_files(entry), min_unit_size, errors
-            )
+            submission = load_folder(entry.name, entry, min_unit_size, errors)
         elif entry.is_file() and _is_python_file(entry.name):
             submission = _load_submission(entry.name, root, [entry], min_unit_size, errors)
         else:
@@ -92,6 +94,13 @@ def load_submissions(
         if submission is not None:
             submissions.append(submission)
     return LoadResult(tuple(submissions), tuple(errors))
+
+
+def load_folder(
+    name: str, folder: Path, min_unit_size: int, errors: list[LoadError]
+) -> Submission | None:
+    """Load ``folder`` as one submission called ``name``, appending problems to ``errors``."""
+    return _load_submission(name, folder, _python_files(folder), min_unit_size, errors)
 
 
 def _load_submission(
@@ -108,12 +117,14 @@ def _load_submission(
         relative = path.relative_to(base).as_posix()
         try:
             text = _read_source(path)
-            tree = build_tree(text)
+            parsed = parse_source(text)
+            tree = build_tree_from(parsed)
+            graphs = build_data_graphs(parsed)
         except _FILE_ERRORS as error:
             errors.append(LoadError(name, relative, _describe(error)))
             continue
         files.append(SourceFile(relative, text))
-        units.extend(extract_units(tree, relative, min_unit_size))
+        units.extend(extract_units(tree, relative, min_unit_size, graphs))
 
     if not files:
         errors.append(LoadError(name, "", "ningún archivo se pudo analizar; se excluye"))

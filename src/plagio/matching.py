@@ -30,7 +30,7 @@ def max_weight_matching(weights: Sequence[Sequence[float]]) -> list[tuple[int, i
 
     pairs = [
         (row, column)
-        for row, column in enumerate(_min_cost_assignment(cost))
+        for row, column in enumerate(min_cost_assignment(cost))
         if matrix[row][column] > 0
     ]
     if transposed:
@@ -38,8 +38,12 @@ def max_weight_matching(weights: Sequence[Sequence[float]]) -> list[tuple[int, i
     return pairs
 
 
-def _min_cost_assignment(cost: list[list[float]]) -> list[int]:
-    """Column assigned to each row minimising the total cost (rows <= columns)."""
+def min_cost_assignment(cost: Sequence[Sequence[float]]) -> list[int]:
+    """Column assigned to each row minimising the total cost (rows <= columns).
+
+    Forbidden pairs should get a large finite cost: infinities would turn the
+    potentials into NaN.
+    """
     rows, columns = len(cost), len(cost[0])
     infinity = float("inf")
     # Potentials and assignment use 1-based indices; index 0 is a sentinel.
