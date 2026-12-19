@@ -1,0 +1,33 @@
+[project]
+name = "plagio"
+version = "0.1.0"
+description = "Detector de plagio para código Python basado en árboles de estructura de control."
+readme = "README.md"
+authors = [{ name = "danieltm-hub" }]
+requires-python = ">=3.12"
+dependencies = [
+    "libcst>=1.10.0",
+]
+
+[project.scripts]
+plagio = "plagio.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+# The labels inherited from the C# version (CONDITIONAL_NODE...) are long.
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]

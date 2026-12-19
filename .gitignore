@@ -1,0 +1,11 @@
+# Entorno y cachés
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Construcción
+build/
+dist/
+*.egg-info/

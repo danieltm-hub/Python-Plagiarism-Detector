@@ -1,0 +1,373 @@
+# Registro de decisiones de diseño
+
+Versión en Python del detector de plagio, para código escrito en Python.
+Referencia: `danieltm-hub/Thesis-Plagiarism-Detector` (C#, Roslyn), último commit `5023318`.
+
+## Estado del original (punto de partida)
+
+- `DependencyControlFlowWalker` recorre el árbol de Roslyn y construye un árbol
+  reducido solo con nodos estructurales: `NAMESPACE`, `CLASS`, `STRUCT`,
+  `INTERFACE`, `METHOD`, `LOCAL_FUNCTION`, `CONDITIONAL` (if, else, switch,
+  ternario), `LOOP` (for, foreach, while, do), `LAMBDA`, `ANONYMOUS_METHOD`.
+  Descarta identificadores, asignaciones y llamadas.
+- No tiene comparación entre códigos, puntuación ni reporte.
+- Fallos observados en el código (sin compilar):
+  1. `Program.cs` instancia `DependencyFlowWalker`, renombrada a
+     `DependencyControlFlowWalker` en el último commit.
+  2. `DependencyNode.Equals` usa `Label` y `GetHashCode` usa `UniqueID`
+     (contrato de `HashSet` roto); `HashSet` no garantiza el orden de los hijos.
+  3. `else` comparte etiqueta con `if` y cuelga de él: `if/else` e `if { if }`
+     producen el mismo árbol.
+
+---
+
+## D1 — Alcance de la primera versión
+
+**Decisión:** detector completo: construcción del árbol + algoritmo de
+comparación + línea de comandos que compara un conjunto de entregas y genera
+un reporte.
+
+**Alternativas descartadas:** portar solo el constructor del árbol (corregido
+o literal) y dejar el comparador para después.
+
+**Consecuencias:** el comparador no existe en el original y hay que diseñarlo
+desde cero. Los fallos 2 y 3 del original se corrigen en esta versión.
+
+## D2 — Librería de parseo
+
+**Decisión:** LibCST (árbol sintáctico concreto).
+
+**Alternativas descartadas:** `ast` de la biblioteca estándar (sin
+dependencias, pero descarta comentarios y formato); tree-sitter (multilenguaje,
+dependencia nativa, árbol menos ergonómico).
+
+**Consecuencias:**
+- Dependencia externa: `libcst` (1.10.0 publica wheels para CPython 3.9–3.15,
+  incluido `win_amd64`).
+- Conserva comentarios y espacios, por si en el futuro se usan como señal.
+- Ofrece proveedores de metadatos (`ScopeProvider`, `PositionProvider`,
+  `QualifiedNameProvider`), equivalente aproximado al `SemanticModel` de Roslyn,
+  útil para dependencias de datos más adelante.
+- El recorrido se hace con `libcst.CSTVisitor` (`visit_X` / `leave_X`); el
+  ancestro estructural se mantiene con una pila en lugar del diccionario por
+  hash del original.
+
+## D3 — Tabla de equivalencias de nodos
+
+**Decisión:**
+- Se reutiliza el vocabulario de etiquetas de la versión C# y solo se añaden
+  las que Python necesita, para que los árboles de ambas versiones sean
+  comparables.
+- Nivel de detalle: estructuras de control más excepciones, `with` y hojas de
+  salto (`return`, `break`, `continue`, `raise`, `yield`).
+- Las comprehensions se tratan como bucles.
+
+| Etiqueta | Python (nodo LibCST) | Origen |
+|---|---|---|
+| `CLASS_NODE` | `ClassDef` | C# |
+| `METHOD_NODE` | `FunctionDef` cuya definición contenedora más cercana es una clase | C# |
+| `LOCAL_FUNCTION_NODE` | `FunctionDef` cuya definición contenedora más cercana es una función | C# |
+| `FUNCTION_NODE` | `FunctionDef` sin clase ni función contenedora | nueva |
+| `CONDITIONAL_NODE` | `If`, `IfExp`, `Match`, `CompIf` | C# |
+| `ELSE_NODE` | `Else` de `if`, `for`, `while` y `try` | nueva (corrige fallo 3) |
+| `CASE_NODE` | `MatchCase` | nueva |
+| `LOOP_NODE` | `For`, `While`, `CompFor` | C# |
+| `LAMBDA_NODE` | `Lambda` | C# |
+| `TRY_NODE` | `Try`, `TryStar` | nueva |
+| `EXCEPT_NODE` | `ExceptHandler`, `ExceptStarHandler` | nueva |
+| `FINALLY_NODE` | `Finally` | nueva |
+| `WITH_NODE` | `With` | nueva |
+| `RETURN_NODE` | `Return` | nueva |
+| `BREAK_NODE` | `Break` | nueva |
+| `CONTINUE_NODE` | `Continue` | nueva |
+| `RAISE_NODE` | `Raise` | nueva |
+| `YIELD_NODE` | `Yield` (incluye `yield from`) | nueva |
+
+Sin equivalente en Python: `NAMESPACE_NODE`, `STRUCT_NODE`, `INTERFACE_NODE`,
+`ANONYMOUS_METHOD_NODE`.
+
+**Normalizaciones:**
+- `elif` se representa como `ELSE_NODE` → `CONDITIONAL_NODE`, igual que el
+  `else if` de C#.
+- Una comprehension `[x for a in A for b in B if c]` produce
+  `LOOP_NODE` → `LOOP_NODE` → `CONDITIONAL_NODE`.
+- `async def`, `async for` y `async with` reciben la misma etiqueta que su
+  forma síncrona.
+- Se ignoran decoradores, anotaciones de tipo, docstrings, comentarios y todo
+  nodo no listado; sus hijos estructurales cuelgan del ancestro estructural más
+  cercano.
+- El código a nivel de módulo cuelga de la raíz `START`.
+- Los hijos se guardan en una lista en el orden del código fuente (corrige el
+  fallo 2).
+
+**Alternativas descartadas:** vocabulario propio de Python; solo estructuras de
+control como el original; añadir hojas para sentencias simples; etiqueta
+propia para comprehensions o ignorarlas.
+
+**Revisión tras implementar el constructor (2026-12-19):** se consideró
+convertir `return`, `yield` y `raise` en hojas y colocar delante, como hermanos,
+las estructuras de su expresión (el orden en que Python las evalúa), para que
+`return [x for x in xs]` y su versión con bucle dieran el mismo árbol. Se
+decidió mantenerlos como nodos con hijos: `return [...]` produce
+`RETURN_NODE` → `LOOP_NODE`.
+
+**Consecuencias:** para que los árboles sigan siendo comparables entre
+lenguajes, la versión C# tendría que adoptar las etiquetas nuevas (`ELSE_NODE`,
+`CASE_NODE`, `TRY_NODE`, etc.); eso queda pendiente en el otro repositorio.
+
+## D4 — Algoritmo de comparación
+
+**Decisión:** distancia de edición entre árboles (TED) por unidad, con
+emparejamiento óptimo entre las unidades de dos entregas.
+
+1. **Unidades.** Cada entrega se divide en unidades:
+   - cada subárbol `FUNCTION_NODE` o `METHOD_NODE` (las funciones locales y
+     lambdas quedan dentro de la unidad que las contiene);
+   - por cada archivo, una unidad de módulo con lo que queda fuera de funciones
+     y métodos, para no perder los programas escritos como script.
+   Las unidades con menos de 3 nodos se descartan (parámetro configurable),
+   porque funciones triviales como un getter coinciden en todas las entregas.
+2. **Similitud entre unidades.**
+   `sim(a, b) = max(0, 1 - TED(a, b) / max(|a|, |b|))`, con coste 1 para
+   insertar, borrar o renombrar un nodo. Rango [0, 1].
+3. **Emparejamiento.** Algoritmo húngaro sobre la matriz de pesos
+   `sim(a, b) · (|a| + |b|)` para asignar a cada unidad de A como máximo una
+   de B, maximizando la puntuación simétrica del punto 4. Las unidades sin
+   pareja aportan 0.
+4. **Puntuación de la pareja de entregas.**
+   - Simétrica: `Σ sim(a, b) · (|a| + |b|) / (Σ|A| + Σ|B|)` sobre las parejas
+     emparejadas.
+   - Cobertura de A: `Σ sim(a, b) · |a| / Σ|A|`, la fracción de A (ponderada
+     por tamaño y similitud) que encuentra pareja en B; la de B, igual. Sirve
+     para detectar a quien copió solo una parte de un trabajo más grande.
+
+**Ajustes al implementar (2026-12-19):**
+- La distancia puede superar el tamaño del árbol mayor (una cadena de 6 nodos
+  frente a una estrella de 6 tiene distancia 8), así que la similitud se acota
+  a 0 para mantenerla en [0, 1].
+- El emparejamiento pondera por tamaño en lugar de maximizar la similitud sin
+  ponderar, para que optimice exactamente la puntuación que se reporta.
+
+**La etiqueta de la raíz de una unidad no cuenta (2026-12-19):** al comparar
+dos unidades, sus raíces (`START` del módulo, `FUNCTION_NODE` o `METHOD_NODE`)
+cuentan como iguales.
+- *Motivo:* en las entregas de ejemplo, la función `area` copiada dentro de una
+  clase daba 80 % con el cuerpo idéntico, porque renombrar la raíz costaba 1
+  de sus 5 nodos; cuanto más pequeña la unidad, más pesa. Que la unidad sea
+  función, método o código del módulo no aporta estructura, y tanto meter
+  funciones en una clase como envolver un script en `def main():` son
+  disfraces habituales. Ahora los dos casos dan 100 %.
+- *Cómo:* `tree_edit_distance` admite `ignore_root_labels`, y
+  `unit_similarity` lo activa siempre. Las unidades conservan su etiqueta real.
+  Dentro de la unidad las etiquetas se siguen comparando: un
+  `LOCAL_FUNCTION_NODE` frente a un `METHOD_NODE` anidado sigue costando 1.
+- *Se decidió en dos pasos:* primero solo función y método, y después también
+  la unidad de módulo.
+- *Consecuencia:* la unidad de módulo pasa a ser una candidata más para
+  emparejarse con funciones. En el ejemplo, la pareja ana/carla sube de 40 % a
+  51 % y la copia ana/bob sigue siendo la única que supera el umbral.
+
+**Alternativas descartadas:**
+- TED del árbol completo: reordenar funciones hunde la similitud.
+- Huellas de subárboles: solo cuenta coincidencias exactas.
+- Secuencia de etiquetas + Greedy String Tiling: pierde parte de la estructura.
+
+**Consecuencias:**
+- No le afecta reordenar funciones ni moverlas de archivo.
+- El reporte puede listar qué funciones de A se corresponden con cuáles de B.
+- Coste: n entregas generan n(n-1)/2 parejas, y cada pareja |A|·|B| cálculos
+  de TED sobre árboles pequeños (los árboles reducidos tienen muchos menos
+  nodos que el AST).
+
+## D5 — Unidad de entrega
+
+**Decisión:** la entrada es una carpeta; cada elemento directo es una entrega:
+- un archivo `.py` suelto es una entrega de un solo archivo;
+- una subcarpeta es una entrega con todos sus `.py`, buscados recursivamente.
+
+Detalles por defecto:
+- Se ignoran otros tipos de archivo, carpetas ocultas, `__pycache__` y
+  entornos virtuales (`venv`, `.venv`, `env`).
+- Un archivo que LibCST no puede parsear se informa como error y se excluye,
+  sin detener el análisis del resto.
+- Las unidades de todos los archivos de una entrega se juntan en un solo
+  conjunto, así que mover una función a otro archivo no oculta la copia.
+
+**Alternativas descartadas:** exactamente un `.py` por entrega; solo
+subcarpetas por alumno.
+
+### Ajustes al implementar (2026-12-19)
+
+- **Nombre de la entrega:** es el nombre del elemento tal cual, con `.py` si
+  es un archivo. Así `ana.py` y la carpeta `ana/` no chocan.
+- **Archivos ocultos:** también se ignoran los archivos que empiezan por
+  punto, no solo las carpetas. Los `.pyi` y otras extensiones no se leen.
+- **Entregas sin nada analizable:** una carpeta sin ningún `.py`, o cuyos
+  archivos fallan todos, se excluye y se informa como error de la entrega
+  completa, además del error de cada archivo. Una entrega que se analiza pero
+  no tiene unidades (solo asignaciones sueltas) se conserva y saldrá con
+  similitud 0.
+- **Decodificación:** la hace el cargador como Python (declaración de
+  codificación o BOM; si no, UTF-8) y le pasa el texto a LibCST. Así el
+  reporte muestra exactamente el código que se analizó.
+- **Errores que excluyen un archivo:** errores de sintaxis (incluido código de
+  Python 2, por ejemplo `print 'hola'`), bytes que no se pueden decodificar,
+  declaración de codificación inválida o bytes nulos, anidamiento demasiado
+  profundo y fallos de lectura. Cualquier otro error es un fallo del programa
+  y lo detiene.
+- **Orden:** las entregas se ordenan por nombre sin distinguir mayúsculas.
+  Dentro de una carpeta, los archivos se ordenan por nombre y los de cada
+  carpeta van antes que los de sus subcarpetas. Las carpetas ignoradas no se
+  recorren, así que un `venv` dentro de una entrega no ralentiza la carga.
+- **Texto para el reporte:** cada entrega guarda el texto de sus archivos
+  analizados con la ruta relativa a la entrega (`lib/busqueda.py`), que es la
+  que aparece en las unidades.
+
+## D6 — Implementación de los algoritmos
+
+**Decisión:** implementación propia de la distancia de edición entre árboles
+(Zhang–Shasha) y del emparejamiento óptimo (algoritmo húngaro), con tests
+contra ejemplos de resultado conocido.
+
+**Alternativas descartadas:**
+- `apted` + `scipy`: `scipy` pesa decenas de MB para una sola función, y
+  `apted` publicó la 1.1.0 el 2026-12-14 tras no tener versiones desde 2017,
+  lo que obligaría a revisarla antes de depender de ella.
+- Distancia propia + `scipy.optimize.linear_sum_assignment`.
+- `zss`: sin versiones desde 2018 y sin wheel.
+
+**Consecuencias:** la única dependencia de ejecución sigue siendo `libcst`. Los
+costes de inserción, borrado y renombrado quedan bajo control del proyecto, por
+si más adelante se ponderan por etiqueta.
+
+## D7 — Formato del reporte
+
+**Decisión:** un reporte HTML como única salida de resultados.
+
+- Archivo único autocontenido (CSS y JS incrustados, sin recursos externos),
+  para abrirlo sin conexión o enviarlo por correo.
+- Contenido: ranking de parejas de entregas ordenado por similitud, con las que
+  superan el umbral resaltadas; para cada pareja, puntuación simétrica,
+  cobertura de cada lado y las unidades emparejadas lado a lado con su código
+  fuente y su similitud.
+- Las líneas de cada unidad se obtienen con el `PositionProvider` de LibCST.
+- Se genera con la biblioteca estándar (`html.escape` y plantillas propias),
+  sin Jinja2 ni resaltado de sintaxis, para no añadir dependencias.
+- La consola solo muestra progreso, errores de parseo y la ruta del reporte.
+
+**Alternativas descartadas:** tabla en consola, JSON y CSV.
+
+**Consecuencias:** no hay salida legible por máquina; si la tesis necesita
+calcular métricas sobre los resultados, habrá que añadir JSON más adelante.
+
+### Concreción del reporte (2026-12-19)
+
+- **Detalle de todas las parejas, armado con JavaScript.** El código de cada
+  entrega se incrusta una sola vez como JSON, junto con sus unidades y las
+  parejas con sus emparejamientos. Al pulsar una pareja, el JavaScript arma
+  su detalle. Así el tamaño crece con el número de entregas y no con el de
+  parejas (50 entregas son 1225 parejas). El ranking, el resumen y los
+  errores son HTML estático y se ven sin JavaScript; el detalle no.
+  *Descartadas:* detalle estático solo para las parejas sobre el umbral, y
+  detalle estático de todas (archivo de decenas de MB).
+- **Ranking ordenable por columna.** Por defecto se ordena por similitud
+  simétrica; pulsando la cabecera se ordena por la cobertura de A o la de B,
+  que detectan la copia parcial (A con 3 funciones copiadas de las 10 de B
+  tiene cobertura 1.0 y similitud 0.46). *Descartadas:* orden fijo por
+  similitud y orden fijo por cobertura máxima.
+- **Umbral relativo: media + 2σ.** Se resaltan las parejas cuya similitud
+  supera la media más 2 desviaciones típicas (poblacionales) de todas las
+  parejas, porque las entregas de un mismo enunciado se parecen mucho por
+  estructura y un umbral fijo depende de cada enunciado. Las celdas de
+  cobertura se resaltan con la misma regla aplicada a todas las coberturas.
+  El reporte muestra la cuenta (media, σ y umbral). El número de
+  desviaciones se podrá cambiar desde la línea de comandos.
+  *Descartadas:* umbral fijo de 0.8 configurable; degradado de color sin
+  umbral.
+- **Secciones extra:** errores de carga (entregas y archivos excluidos con su
+  motivo) y resumen por entrega (su pareja más parecida y la puntuación).
+  *Descartadas por ahora:* matriz de similitud N×N y resaltado de las líneas
+  emparejadas, que necesitaría reconstruir el emparejamiento de nodos de
+  Zhang–Shasha.
+- **Comparación de todas las parejas:** va en un módulo nuevo, `analysis.py`,
+  que se añade a la tabla de D8. Ahí calcula también el umbral, para que la
+  consola pueda decir cuántas parejas lo superan, y ahí irían más adelante
+  las optimizaciones de rendimiento.
+
+*Consecuencias del umbral relativo:*
+- Con n parejas, el valor más alejado posible está a (n−1)/√n desviaciones de
+  la media. Con 2σ hacen falta al menos 6 parejas (4 entregas) para que alguna
+  pueda resaltarse, y el reporte lo avisa.
+- Si casi todo el curso copia de la misma fuente, la media sube y el umbral
+  deja de resaltar a esa mayoría; el ranking ordenado sigue mostrándola
+  arriba.
+
+## D8 — Configuración del proyecto
+
+**Decisión:**
+- Python `>=3.12` para ejecutar el detector. Se desarrolla con 3.15 (instalado);
+  ruff apunta a `py312` para detectar sintaxis más nueva que el mínimo.
+- uv para entorno y dependencias; `uv.lock` se versiona para que los resultados
+  sean reproducibles. Backend de construcción: `uv_build`.
+- pytest para tests y ruff como linter y formateador.
+
+Valores por defecto adoptados sin consulta:
+- Paquete y comando `plagio`, código en `src/plagio/`, tests en `tests/`.
+- Línea de comandos con `argparse`: `plagio <carpeta> -o reporte.html`.
+- Identificadores y comentarios del código en inglés, como el original; textos
+  para el usuario (consola y reporte) en español.
+- Repositorio git local en la rama `main`.
+
+**Alternativas descartadas:** Python `>=3.11` o solo 3.15; pip + venv; Poetry;
+añadir mypy o prescindir de ruff.
+
+**Estructura de módulos prevista:**
+
+| Módulo | Responsabilidad |
+|---|---|
+| `labels.py` | Enumeración `Label` con el vocabulario de D3 |
+| `tree.py` | `Node`: etiqueta, líneas de origen e hijos ordenados |
+| `builder.py` | Recorrido LibCST que construye el árbol estructural |
+| `units.py` | División del árbol en unidades (D4) |
+| `ted.py` | Distancia de edición Zhang–Shasha (D6) |
+| `matching.py` | Algoritmo húngaro (D6) |
+| `similarity.py` | Similitud entre unidades y entre entregas (D4) |
+| `submissions.py` | Carga de entregas desde la carpeta de entrada (D5) |
+| `analysis.py` | Comparación de todas las parejas y umbral relativo (D7) |
+| `report.py` | Reporte HTML (D7); CSS y JS en `assets/` |
+| `cli.py` | Línea de comandos (D9); también `python -m plagio` |
+
+## D9 — Línea de comandos
+
+**Decisión:**
+
+```
+plagio <carpeta> [-o RUTA] [--desviaciones K] [--tamano-minimo N] [--abrir]
+```
+
+- **Opciones en español:** `-o/--salida`, `--desviaciones` (umbral de D7, por
+  defecto 2), `--tamano-minimo` (unidades más pequeñas se descartan, D4; por
+  defecto 3), `--abrir` y `-h/--ayuda`. La ayuda y los mensajes de error de
+  `argparse` se traducen con un formateador y una tabla de mensajes propios.
+  *Descartada:* opciones en inglés (`--output`, `--sigmas`...) con los
+  mensajes internos de `argparse` sin traducir.
+- **Salida por defecto:** `reporte-<carpeta>.html` en la carpeta actual (por
+  ejemplo `reporte-tarea3.html`), para que los reportes de tareas distintas no
+  se pisen. *Descartadas:* `reporte.html` fijo; `-o` obligatorio.
+- **Abrir el reporte solo con `--abrir`**, en el navegador predeterminado; por
+  defecto solo se muestra la ruta, para no molestar en scripts ni en
+  servidores sin pantalla. *Descartadas:* abrir siempre salvo `--no-abrir`;
+  no ofrecerlo.
+
+Valores por defecto adoptados sin consulta:
+- El progreso, los errores de carga y los avisos van a la salida de error; la
+  ruta del reporte, a la salida estándar. El progreso se actualiza en una
+  sola línea solo si la salida de error es una terminal.
+- La consola también dice cuántas parejas superan el umbral.
+- Códigos de salida: 0 si se escribió el reporte, 1 si no se pudo escribir,
+  2 si los argumentos no son válidos (incluida una carpeta que no existe).
+- Con menos de 2 entregas se avisa, pero el reporte se escribe igual, con los
+  errores de carga.
+- Si el archivo de salida ya existe, se sobrescribe.
+- Las opciones no admiten abreviaturas (`--desv` no vale), para que añadir
+  opciones más adelante no rompa scripts.
