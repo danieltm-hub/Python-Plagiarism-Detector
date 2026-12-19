@@ -372,6 +372,23 @@ Valores por defecto adoptados sin consulta:
 - Las opciones no admiten abreviaturas (`--desv` no vale), para que añadir
   opciones más adelante no rompa scripts.
 
+**Ampliación con la versión para Actions (D10, D13):**
+- `plagio` acepta `--criterios PLAN` (un archivo JSON o el nombre de un preset)
+  y `--procesos N` (0: uno por núcleo). `--desviaciones` solo vale sin
+  `--criterios`, porque el plan ya lleva sus cortes; `--tamano-minimo`
+  sustituye el del plan. La consola resume cada etapa (umbral y parejas que
+  pasan) y cuántas parejas superan todas.
+- Los pasos de los workflows son comandos propios, con las mismas reglas
+  (español, errores con código 2):
+  - `plagio-extraer (--repos LISTA | --carpeta RUTA) -o JSON [--nombre N]
+    [--resumen MD]`. Termina con código 1 si no se pudo cargar ninguna entrega.
+  - `plagio-comparar EXTRACCION -o HTML [--criterios PLAN] [--procesos N]
+    [--resumen MD] [--metadatos JSON] [--enlace URL]`.
+  - `plagio-publicar REPORTE SITIO --id ID [--metadatos JSON] [--extra
+    CLAVE=VALOR]...`.
+- La carga ya no descarta unidades pequeñas: el tamaño mínimo se aplica al
+  comparar, con la medida de cada criterio (D13).
+
 ## D10 — Versión para GitHub Actions con página web
 
 **Decisión:** los cálculos corren en GitHub Actions y una página estática los
@@ -498,5 +515,13 @@ artefacto del run.
   GitHub Enterprise): cualquiera con el enlace ve el código y el ranking.
 - Hay que activar Pages una vez a mano: *Settings → Pages → Deploy from a
   branch → `gh-pages` / root*.
-- Las publicaciones se serializan (`concurrency`) para que dos runs no choquen
-  al escribir en `gh-pages`.
+- Dos runs pueden publicar a la vez. Al implementarlo se descartó serializarlos
+  con `concurrency`: GitHub deja un solo run pendiente por grupo y cancela los
+  demás, así que con tres comparaciones seguidas se perdería una. En su lugar,
+  `.github/scripts/publicar-sitio.sh` hace push y, si otro run publicó antes,
+  vuelve a partir de la rama remota, regenera el índice y lo reintenta (hasta 5
+  veces).
+- Cada publicación copia también `web/` a la raíz del sitio, así que la
+  página siempre corresponde al código con que se generó el último reporte; el
+  workflow `pagina.yml` la actualiza cuando cambia `web/` en la rama por
+  defecto.

@@ -60,10 +60,11 @@ class Extraction:
 def parse_repository_list(text: str) -> list[RepositorySpec]:
     """One repository per line: ``URL`` or ``name URL``; ``#`` starts a comment.
 
-    Without a name, a submission is called ``owner/repo``.
+    ``;`` also ends a line, since the *Run workflow* form of GitHub has a
+    single-line box. Without a name, a submission is called ``owner/repo``.
     """
     specs: list[RepositorySpec] = []
-    for number, raw in enumerate(text.splitlines(), start=1):
+    for number, raw in enumerate(re.split(r"\r\n|\r|\n|;", text), start=1):
         line = raw.split("#", 1)[0].strip()
         if not line:
             continue

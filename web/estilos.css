@@ -1,0 +1,277 @@
+:root {
+  color-scheme: light dark;
+  --fondo: #ffffff;
+  --texto: #1f2328;
+  --tenue: #59636e;
+  --borde: #d1d9e0;
+  --cebra: #f6f8fa;
+  --acento: #0969da;
+  --acento-texto: #ffffff;
+  --bien: #1a7f37;
+  --mal: #cf222e;
+  --marcha: #9a6700;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fondo: #0d1117;
+    --texto: #e6edf3;
+    --tenue: #9198a1;
+    --borde: #3d444d;
+    --cebra: #151b23;
+    --acento: #4493f8;
+    --acento-texto: #0d1117;
+    --bien: #3fb950;
+    --mal: #f85149;
+    --marcha: #d29922;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--fondo);
+  color: var(--texto);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+main {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 4rem;
+}
+
+h1 {
+  margin: 0 0 0.25rem;
+  font-size: 1.6rem;
+}
+
+h2 {
+  margin: 2rem 0 0.5rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid var(--borde);
+  font-size: 1.2rem;
+}
+
+a {
+  color: var(--acento);
+}
+
+code,
+pre {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.9em;
+}
+
+pre {
+  overflow: auto;
+  max-height: 24rem;
+  padding: 0.75rem;
+  background: var(--cebra);
+  border: 1px solid var(--borde);
+  border-radius: 6px;
+}
+
+.ayuda {
+  color: var(--tenue);
+}
+
+label {
+  display: block;
+  margin: 0.75rem 0 0;
+  font-weight: 600;
+}
+
+label.casilla,
+label.opcion {
+  font-weight: normal;
+}
+
+input,
+select,
+textarea,
+button {
+  font: inherit;
+  color: inherit;
+}
+
+input:not([type="checkbox"], [type="radio"]),
+select,
+textarea {
+  display: block;
+  width: 100%;
+  margin-top: 0.25rem;
+  padding: 0.4rem 0.5rem;
+  background: var(--fondo);
+  border: 1px solid var(--borde);
+  border-radius: 6px;
+  font-weight: normal;
+}
+
+textarea {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.9em;
+}
+
+.campos {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0 1rem;
+}
+
+.acciones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-top: 0.75rem;
+}
+
+button {
+  padding: 0.45rem 1rem;
+  background: var(--acento);
+  color: var(--acento-texto);
+  border: 1px solid var(--acento);
+  border-radius: 6px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button.secundario,
+button.icono {
+  background: var(--cebra);
+  color: var(--texto);
+  border-color: var(--borde);
+}
+
+button.icono {
+  padding: 0.25rem 0.55rem;
+  font-weight: normal;
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.estado {
+  margin: 0.5rem 0 0;
+  color: var(--tenue);
+}
+
+.acciones .estado {
+  margin: 0;
+}
+
+.estado.bien {
+  color: var(--bien);
+}
+
+.estado.mal {
+  color: var(--mal);
+}
+
+fieldset {
+  margin: 1rem 0 0;
+  padding: 0.5rem 1rem 1rem;
+  border: 1px solid var(--borde);
+  border-radius: 6px;
+}
+
+legend {
+  padding: 0 0.25rem;
+  font-weight: 600;
+}
+
+.opciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.25rem;
+}
+
+#etapas {
+  margin: 0.75rem 0 0;
+  padding-left: 1.5rem;
+}
+
+.etapa {
+  margin: 0.4rem 0;
+}
+
+.etapa > select,
+.etapa > input {
+  display: inline-block;
+  width: auto;
+  margin: 0.15rem 0.25rem 0.15rem 0;
+  vertical-align: middle;
+}
+
+.etapa > input {
+  width: 6rem;
+}
+
+.unidad {
+  display: inline-block;
+  min-width: 3.5rem;
+  color: var(--tenue);
+}
+
+details {
+  margin-top: 0.75rem;
+}
+
+summary {
+  cursor: pointer;
+  color: var(--acento);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 0.75rem;
+}
+
+th,
+td {
+  padding: 0.4rem 0.5rem;
+  border-bottom: 1px solid var(--borde);
+  text-align: left;
+  vertical-align: top;
+}
+
+th {
+  background: var(--cebra);
+}
+
+td.numero {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+td.vacio {
+  color: var(--tenue);
+  text-align: center;
+}
+
+.insignia {
+  display: inline-block;
+  padding: 0 0.5rem;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: 0.85em;
+}
+
+.insignia.bien {
+  color: var(--bien);
+}
+
+.insignia.mal {
+  color: var(--mal);
+}
+
+.insignia.marcha {
+  color: var(--marcha);
+}

@@ -1,9 +1,10 @@
 from conftest import tiny
 
+from plagio.extraction import Extraction
 from plagio.pipeline import run_plan
 from plagio.plan import Cutoff, Plan, Ranking, Stage, plan_to_json
-from plagio.submissions import LoadError
-from plagio.summary import markdown_summary, metadata
+from plagio.submissions import LoadError, Submission
+from plagio.summary import extraction_summary, markdown_summary, metadata
 
 
 def result(scripted):
@@ -43,3 +44,16 @@ def test_metadata(scripted) -> None:
         "errores": 0,
         "criterios": plan_to_json(outcome.plan),
     }
+
+
+def test_extraction_summary() -> None:
+    ana = tiny("ana")
+    ana = Submission(ana.name, ana.files, ana.units, "https://github.com/ana/t", "0123456789")
+    extraction = Extraction("tarea", "2026-12-19T10:00:00Z", (ana,), (LoadError("bob", "", "x"),))
+
+    assert extraction_summary(extraction) == (
+        "## Extracción tarea\n\n1 entregas · 1 errores de carga\n\n"
+        "| Entrega | Origen | Commit | Archivos | Unidades |\n|---|---|---|---|---|\n"
+        "| ana | https://github.com/ana/t | 0123456 | 1 | 1 |\n\n"
+        "<details><summary>Errores de carga</summary>\n\n- bob: x\n\n</details>\n"
+    )

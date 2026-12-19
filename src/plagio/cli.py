@@ -31,7 +31,7 @@ from plagio.plan import PRESETS, Plan, PlanError, default_plan, parse_plan
 from plagio.publish import PublishError, publish
 from plagio.report import render_report
 from plagio.submissions import LoadError, Submission, load_submissions
-from plagio.summary import markdown_summary, metadata
+from plagio.summary import extraction_summary, markdown_summary, metadata
 from plagio.units import DEFAULT_MIN_UNIT_SIZE
 
 PROG = "plagio"
@@ -229,6 +229,7 @@ def build_extract_parser() -> argparse.ArgumentParser:
         "-o", "--salida", type=Path, required=True, metavar="RUTA", help="JSON de la extracción"
     )
     options.add_argument("--nombre", default="", help="nombre de la extracción")
+    options.add_argument("--resumen", type=Path, metavar="RUTA", help="resumen en Markdown")
     _help_option(options)
     return parser
 
@@ -265,6 +266,8 @@ def main_extract(argv: Sequence[str] | None = None) -> int:
             f"{parser.prog}: error: no se puede escribir {args.salida}: {error.strerror}",
             file=sys.stderr,
         )
+        return 1
+    if args.resumen is not None and not _write(args.resumen, extraction_summary(result)):
         return 1
     print(f"Extracción guardada en {args.salida.resolve()}")
     return 0 if result.submissions else 1

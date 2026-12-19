@@ -45,6 +45,12 @@ def test_repository_list() -> None:
     ]
 
 
+def test_semicolons_separate_repositories_too() -> None:
+    specs = parse_repository_list("ana https://github.com/a/x; https://github.com/b/y;")
+
+    assert [s.name for s in specs] == ["ana", "b/y"]
+
+
 @pytest.mark.parametrize(
     "url",
     [

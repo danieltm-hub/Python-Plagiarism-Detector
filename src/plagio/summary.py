@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from plagio.criteria import CRITERIA
+from plagio.extraction import Extraction
 from plagio.pipeline import PlanResult
 from plagio.plan import METRICS, plan_to_json
 from plagio.submissions import LoadError
@@ -54,10 +55,45 @@ def markdown_summary(
                 f"{score * 100:.0f} % | {'sí' if pair.flagged else ''} |"
             )
 
-    if errors:
-        lines += ["", "<details><summary>Errores de carga</summary>", ""]
-        lines += [f"- {_md(_where(e))}: {_md(e.message)}" for e in errors]
-        lines += ["", "</details>"]
+    lines += _errors(errors)
+    return "\n".join(lines) + "\n"
+
+
+def _errors(errors: Sequence[LoadError]) -> list[str]:
+    if not errors:
+        return []
+    return [
+        "",
+        "<details><summary>Errores de carga</summary>",
+        "",
+        *(f"- {_md(_where(e))}: {_md(e.message)}" for e in errors),
+        "",
+        "</details>",
+    ]
+
+
+def extraction_summary(extraction: Extraction) -> str:
+    """What an extraction holds, for the page of its Actions run."""
+    title = f"Extracción {extraction.name}" if extraction.name else "Extracción"
+    lines = [
+        f"## {_md(title)}",
+        "",
+        f"{len(extraction.submissions)} entregas"
+        + (f" · {len(extraction.errors)} errores de carga" if extraction.errors else ""),
+    ]
+    if extraction.submissions:
+        lines += [
+            "",
+            "| Entrega | Origen | Commit | Archivos | Unidades |",
+            "|---|---|---|---|---|",
+        ]
+        for submission in extraction.submissions:
+            lines.append(
+                f"| {_md(submission.name)} | {_md(submission.origin)} | "
+                f"{_md(submission.commit[:7])} | {len(submission.files)} | "
+                f"{len(submission.units)} |"
+            )
+    lines += _errors(extraction.errors)
     return "\n".join(lines) + "\n"
 
 

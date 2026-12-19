@@ -1,0 +1,131 @@
+# Paso 2 (D10, D13, D14): compara las entregas de una extracción con un plan
+# de criterios, deja el reporte como artefacto y lo publica en GitHub Pages.
+name: Comparar
+
+run-name: "Comparar ${{ inputs.nombre }} [${{ inputs.solicitud || 'manual' }}]"
+
+on:
+  workflow_dispatch:
+    inputs:
+      extraccion:
+        description: Id del run de «Extraer» cuya extracción se compara
+        required: true
+        type: string
+      criterios:
+        description: "Preset (control, datos-control, datos, completo) o plan en JSON"
+        required: true
+        type: string
+        default: control
+      nombre:
+        description: Nombre del reporte
+        required: true
+        type: string
+      publicar:
+        description: Publicar el reporte en GitHub Pages (será público)
+        required: false
+        type: boolean
+        default: true
+      solicitud:
+        description: Identificador de la solicitud (lo pone la página; puede quedar vacío)
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  comparar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read # Descargar el artefacto de otro run.
+      pages: read # Conocer la dirección del sitio.
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Descargar la extracción
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXTRACCION: ${{ inputs.extraccion }}
+        run: |
+          if ! [[ "$EXTRACCION" =~ ^[0-9]+$ ]]; then
+            echo "::error::El id del run de extracción debe ser un número: $EXTRACCION"
+            exit 1
+          fi
+          gh run download "$EXTRACCION" --repo "$GITHUB_REPOSITORY" \
+            --name extraccion --dir "$RUNNER_TEMP/entrada"
+
+      - name: Comparar
+        env:
+          CRITERIOS: ${{ inputs.criterios }}
+          GH_TOKEN: ${{ github.token }}
+          PUBLICAR: ${{ inputs.publicar }}
+        run: |
+          # Un preset por su nombre, o el plan en JSON escrito a un archivo.
+          if [[ "$CRITERIOS" =~ ^[a-z-]+$ ]]; then
+            plan="$CRITERIOS"
+          else
+            plan="$RUNNER_TEMP/plan.json"
+            printf '%s' "$CRITERIOS" > "$plan"
+          fi
+          enlace=""
+          if [ "$PUBLICAR" = "true" ]; then
+            sitio=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .html_url 2>/dev/null || true)
+            if [ -n "$sitio" ]; then
+              enlace="${sitio%/}/reportes/$GITHUB_RUN_ID/"
+            else
+              echo "::warning::GitHub Pages no está activado: Settings → Pages → Deploy from a branch → gh-pages."
+            fi
+          fi
+          mkdir -p reporte
+          uv run --frozen plagio-comparar "$RUNNER_TEMP/entrada/extraccion.json" \
+            --criterios "$plan" --procesos 0 \
+            -o reporte/index.html \
+            --resumen reporte/resumen.md \
+            --metadatos reporte/metadatos.json \
+            --enlace "$enlace"
+          cat reporte/resumen.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: reporte
+          path: reporte/
+          retention-days: 30
+          if-no-files-found: error
+
+  publicar:
+    needs: comparar
+    if: ${{ inputs.publicar }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # Push a la rama gh-pages.
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: codigo
+
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Descargar el reporte
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name reporte --dir "$RUNNER_TEMP/reporte"
+
+      - name: Publicar en gh-pages
+        env:
+          INDICE_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          INDICE_SOLICITUD: ${{ inputs.solicitud }}
+          INDICE_EXTRACCION: ${{ inputs.extraccion }}
+        run: |
+          export INDICE_PUBLICADO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          bash codigo/.github/scripts/publicar-sitio.sh codigo "$RUNNER_TEMP/reporte" "$GITHUB_RUN_ID"
