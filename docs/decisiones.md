@@ -374,14 +374,17 @@ Valores por defecto adoptados sin consulta:
 
 **Ampliación con la versión para Actions (D10, D13):**
 - `plagio` acepta `--criterios PLAN` (un archivo JSON o el nombre de un preset)
-  y `--procesos N` (0: uno por núcleo). `--desviaciones` solo vale sin
+  y `--procesos N` (0: uno por núcleo), que reparte la carga de las entregas y
+  las comparaciones. `--desviaciones` solo vale sin
   `--criterios`, porque el plan ya lleva sus cortes; `--tamano-minimo`
   sustituye el del plan. La consola resume cada etapa (umbral y parejas que
   pasan) y cuántas parejas superan todas.
 - Los pasos de los workflows son comandos propios, con las mismas reglas
   (español, errores con código 2):
   - `plagio-extraer (--repos LISTA | --carpeta RUTA) -o JSON [--nombre N]
-    [--resumen MD]`. Termina con código 1 si no se pudo cargar ninguna entrega.
+    [--resumen MD] [--procesos N]`. Termina con código 1 si no se pudo cargar
+    ninguna entrega. El progreso de cada repositorio se muestra al terminarlo,
+    en el orden en que terminan.
   - `plagio-comparar EXTRACCION -o HTML [--criterios PLAN] [--procesos N]
     [--resumen MD] [--metadatos JSON] [--enlace URL]`.
   - `plagio-publicar REPORTE SITIO --id ID [--metadatos JSON] [--extra
@@ -420,6 +423,10 @@ pestaña Actions.
   de ejecución tiene el secreto `PLAGIO_TOKEN`; si no, solo los públicos.
 - Las entradas de los formularios nunca se interpolan en comandos de shell:
   pasan por variables de entorno y archivos, para evitar inyecciones.
+- Los repositorios se clonan de 8 en 8, porque cada clonado espera sobre todo a
+  la red (1,7 s de media en las pruebas), y se analizan en un proceso por
+  núcleo. La extracción guarda las entregas en el orden de la lista, termine
+  cada una cuando termine.
 
 ## D11 — Grafo de datos
 
@@ -452,13 +459,35 @@ siguen como variables. Ambas cosas quedan como mejora posible.
   etiquetas: `Σ min / Σ max`. Lineal en el tamaño del grafo: buen primer
   filtro.
 - **`datos-ged`, edición aproximada** (Riesen y Bunke, 2009): se asignan los
-  nodos con el algoritmo húngaro sobre una matriz de costes que incluye la
-  diferencia de grado de entrada y de salida, y se cuenta el coste real de
-  esa asignación (nodos y aristas), que es una cota superior de la distancia
-  de edición. Similitud `max(0, 1 − d / max(|V|+|E|))`. O(n³) por par de
-  unidades.
+  nodos con el algoritmo húngaro sobre costes que incluyen la diferencia de
+  grado de entrada y de salida, y se cuenta el coste real de esa asignación
+  (nodos y aristas), que es una cota superior de la distancia de edición.
+  Similitud `max(0, 1 − d / max(|V|+|E|))`. O(n²·m) por par de unidades de
+  n ≤ m sentencias.
 
 *Descartadas:* solo una de las dos.
+
+**Revisión de rendimiento** (la distancia de edición era el 85 % del coste de
+una comparación con los dos criterios de datos):
+- **Matriz reducida** (Serratosa, 2014): la matriz de asignación es de n × m en
+  lugar de (n+m)². Con nuestros costes, sustituir un nodo nunca cuesta más que
+  borrarlo e insertar otro, así que una asignación óptima sustituye tantos
+  nodos como tiene el grafo menor; basta cobrar cada sustitución menos la
+  inserción (o el borrado) que ahorra. Es de 8 a 15 veces más rápida.
+  - El coste óptimo es el mismo: comprobado en 3000 de 3000 pares de grafos
+    reales y, en las pruebas, contra fuerza bruta.
+  - Cuando hay empates puede elegir otra asignación óptima, y la distancia
+    cambia en un 32 % de los pares de unidades, en promedio a mejor: exacta en
+    el 58 % de los pares aleatorios de las pruebas, frente al 54 %.
+  - En una clase de 33 entregas, la similitud de las parejas se movió un 0,7 %
+    de media (3,7 % como máximo) y se resaltaron las mismas.
+- Dos grafos idénticos están a distancia 0 sin calcular la asignación (con
+  nodos intercambiables, la asignación sola podría cruzarlos).
+- Cada proceso guarda las distancias por forma del grafo (etiquetas y
+  aristas), hasta 65 536: en una clase, más de la mitad de las comparaciones
+  se repiten, sobre todo entre funciones cortas. Ahorra un 26 % más.
+- Weisfeiler–Lehman calcula `Σ max` como `Σ a + Σ b − Σ min`, con los totales
+  guardados en cada grafo: 6 veces más rápido y el mismo resultado.
 
 ## D13 — Combinación de criterios
 

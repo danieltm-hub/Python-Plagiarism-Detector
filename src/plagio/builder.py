@@ -169,7 +169,9 @@ def parse_source(source: str | bytes) -> MetadataWrapper:
     ``bytes`` are decoded as Python does (encoding cookie or BOM, else UTF-8).
     Raises ``libcst.ParserSyntaxError`` if the code cannot be parsed.
     """
-    return MetadataWrapper(cst.parse_module(source))
+    # A module fresh from the parser has no shared nodes, so the deep copy
+    # that MetadataWrapper makes by default (8 % of the extraction) is skipped.
+    return MetadataWrapper(cst.parse_module(source), unsafe_skip_copy=True)
 
 
 def build_tree_from(wrapper: MetadataWrapper) -> Node:

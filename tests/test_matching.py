@@ -3,7 +3,7 @@ import random
 
 import pytest
 
-from plagio.matching import max_weight_matching
+from plagio.matching import max_weight_matching, min_cost_assignment
 
 
 def total(weights: list[list[float]], pairs: list[tuple[int, int]]) -> float:
@@ -64,3 +64,23 @@ def test_matches_brute_force(seed: int):
     pairs = max_weight_matching(weights)
     assert_valid(pairs)
     assert total(weights, pairs) == pytest.approx(brute_force_best(weights))
+
+
+@pytest.mark.parametrize("seed", range(100))
+def test_min_cost_assignment_with_negative_costs(seed: int):
+    # The reduced matrix of the graph edit distance has negative entries.
+    rng = random.Random(seed)
+    rows = rng.randint(1, 5)
+    columns = rng.randint(rows, 6)
+    cost = [
+        [rng.choice([-2.5, -1, -0.5, 0, 0.5, 1, 3]) for _ in range(columns)] for _ in range(rows)
+    ]
+
+    assignment = min_cost_assignment(cost)
+
+    assert len(set(assignment)) == rows
+    best = min(
+        sum(cost[r][c] for r, c in enumerate(columns_used))
+        for columns_used in itertools.permutations(range(columns), rows)
+    )
+    assert sum(cost[r][c] for r, c in enumerate(assignment)) == pytest.approx(best)

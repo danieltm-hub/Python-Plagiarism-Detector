@@ -2,6 +2,7 @@ import base64
 import json
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -96,7 +97,8 @@ def fake_cloner(contents: dict[str, dict[str, str]]):
     return clone
 
 
-def test_extract_repositories() -> None:
+@pytest.mark.parametrize("workers", [1, 2])
+def test_extract_repositories(workers: int) -> None:
     specs = [
         RepositorySpec("ana", "https://github.com/ana/t1"),
         RepositorySpec("bob", "https://github.com/bob/t2"),
@@ -110,7 +112,9 @@ def test_extract_repositories() -> None:
     )
     seen = []
 
-    result = extract_repositories(specs, "tarea", None, lambda *a: seen.append(a), cloner)
+    result = extract_repositories(
+        specs, "tarea", None, lambda *a: seen.append(a), cloner, workers=workers
+    )
 
     assert [s.name for s in result.submissions] == ["ana", "bob"]
     ana, bob = result.submissions
@@ -121,8 +125,26 @@ def test_extract_repositories() -> None:
     assert [(e.submission, e.message) for e in result.errors] == [
         ("eva", "no se pudo clonar: repository not found")
     ]
+    # Called as each repository is finished, in any order.
     assert [n for n, _, _ in seen] == [1, 2, 3]
+    assert sorted(spec.name for _, _, spec in seen) == ["ana", "bob", "eva"]
     assert result.name == "tarea"
+
+
+def test_repositories_are_cloned_at_the_same_time() -> None:
+    specs = [RepositorySpec(f"r{k}", f"https://github.com/r/{k}") for k in range(3)]
+    # Each clone waits for the other two: one at a time, it would time out.
+    together = threading.Barrier(len(specs), timeout=10)
+
+    def cloner(url: str, destination: Path, token: str | None) -> str:
+        together.wait()
+        destination.mkdir()
+        (destination / "main.py").write_text(FIND, encoding="utf-8")
+        return "c0ffee"
+
+    result = extract_repositories(specs, cloner=cloner)
+
+    assert [s.name for s in result.submissions] == ["r0", "r1", "r2"]
 
 
 def test_round_trip_through_json(tmp_path: Path) -> None:

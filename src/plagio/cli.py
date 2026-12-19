@@ -111,7 +111,17 @@ def _new_parser(prog: str, description: str, epilog: str = "") -> argparse.Argum
     )
 
 
-def _add_plan_options(options: Any) -> None:
+def _add_workers_option(options: Any, what: str) -> None:
+    options.add_argument(
+        "--procesos",
+        type=_workers,
+        default=1,
+        metavar="N",
+        help=f"procesos para {what} (0: uno por núcleo; por defecto, 1)",
+    )
+
+
+def _add_plan_options(options: Any, workers_for: str = "comparar") -> None:
     options.add_argument(
         "--criterios",
         metavar="PLAN",
@@ -120,13 +130,7 @@ def _add_plan_options(options: Any) -> None:
             f"({', '.join(PRESETS)}); por defecto, solo control con corte relativo"
         ),
     )
-    options.add_argument(
-        "--procesos",
-        type=_workers,
-        default=1,
-        metavar="N",
-        help="procesos para comparar (0: uno por núcleo; por defecto, 1)",
-    )
+    _add_workers_option(options, workers_for)
 
 
 def _help_option(options: Any) -> None:
@@ -151,7 +155,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="RUTA",
         help="archivo HTML del reporte (por defecto, reporte-<carpeta>.html en la carpeta actual)",
     )
-    _add_plan_options(options)
+    _add_plan_options(options, "analizar y comparar")
     _add_default_plan_options(options)
     options.add_argument(
         "--abrir", action="store_true", help="abre el reporte en el navegador al terminar"
@@ -193,7 +197,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     _info(f"Cargando entregas de {folder}...")
     # Units of every size: each criterion applies the minimum with its own measure.
-    loaded = load_submissions(folder, 1)
+    loaded = load_submissions(folder, 1, args.procesos)
     _report_loading(loaded.submissions, loaded.errors)
     result = _run(loaded.submissions, plan, args.procesos)
 
@@ -230,6 +234,7 @@ def build_extract_parser() -> argparse.ArgumentParser:
     )
     options.add_argument("--nombre", default="", help="nombre de la extracción")
     options.add_argument("--resumen", type=Path, metavar="RUTA", help="resumen en Markdown")
+    _add_workers_option(options, "analizar los archivos")
     _help_option(options)
     return parser
 
@@ -243,7 +248,7 @@ def main_extract(argv: Sequence[str] | None = None) -> int:
         if not args.carpeta.is_dir():
             parser.error(f"no es una carpeta: {args.carpeta}")
         _info(f"Cargando entregas de {args.carpeta}...")
-        result = extraction.extract_folder(args.carpeta, args.nombre)
+        result = extraction.extract_folder(args.carpeta, args.nombre, args.procesos)
     else:
         try:
             specs = extraction.parse_repository_list(args.repos.read_text(encoding="utf-8"))
@@ -252,11 +257,17 @@ def main_extract(argv: Sequence[str] | None = None) -> int:
         except (UnicodeDecodeError, extraction.ExtractionError) as error:
             parser.error(str(error))
 
-        def progress(number: int, total: int, spec: extraction.RepositorySpec) -> None:
-            _info(f"[{number}/{total}] {spec.name}: {spec.url}")
+        def progress(done: int, total: int, spec: extraction.RepositorySpec) -> None:
+            _info(f"[{done}/{total}] {spec.name}: {spec.url}")
 
+        _info(
+            f"Clonando y analizando {len(specs)} repositorios "
+            f"({min(extraction.PARALLEL_CLONES, len(specs))} a la vez)..."
+        )
         token = os.environ.get("PLAGIO_TOKEN") or None
-        result = extraction.extract_repositories(specs, args.nombre, token, progress)
+        result = extraction.extract_repositories(
+            specs, args.nombre, token, progress, workers=args.procesos
+        )
 
     _report_loading(result.submissions, result.errors)
     try:

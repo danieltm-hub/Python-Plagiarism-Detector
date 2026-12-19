@@ -118,7 +118,7 @@ navegador sin conexión.
 |---|---|
 | `-o`, `--salida RUTA` | Guarda el reporte en otra ruta |
 | `--criterios PLAN` | Archivo JSON con el plan, o el nombre de un preset |
-| `--procesos N` | Procesos para comparar (0: uno por núcleo; por defecto 1) |
+| `--procesos N` | Procesos para analizar y comparar (0: uno por núcleo; por defecto 1) |
 | `--desviaciones K` | Sin `--criterios`: resalta las parejas por encima de la media más K desviaciones típicas (por defecto 2) |
 | `--tamano-minimo N` | Sustituye el tamaño mínimo de unidad del plan (por defecto 3) |
 | `--abrir` | Abre el reporte en el navegador al terminar |
@@ -137,6 +137,9 @@ uv run plagio-publicar reporte.html ruta\a\gh-pages --id 1 --metadatos metadatos
 `repositorios.txt` tiene una entrega por línea: `URL` o `nombre URL`, solo
 repositorios `https://github.com/...`; `#` empieza un comentario. Si existe la
 variable de entorno `PLAGIO_TOKEN`, se usa para clonar repositorios privados.
+Los repositorios se clonan de 8 en 8; con `--procesos N` (0: uno por núcleo),
+`plagio-extraer` analiza los archivos en N procesos, y `plagio-comparar`
+reparte las comparaciones.
 
 ## Desarrollo
 

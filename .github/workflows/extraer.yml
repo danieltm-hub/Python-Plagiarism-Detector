@@ -47,7 +47,7 @@ jobs:
           PLAGIO_TOKEN: ${{ secrets.PLAGIO_TOKEN }}
         run: |
           printf '%s\n' "$REPOSITORIOS" > "$RUNNER_TEMP/repositorios.txt"
-          uv run --frozen plagio-extraer \
+          uv run --frozen plagio-extraer --procesos 0 \
             --repos "$RUNNER_TEMP/repositorios.txt" \
             --nombre "$NOMBRE" \
             --resumen resumen.md \

@@ -206,6 +206,26 @@ def test_unreadable_files_are_reported(tmp_path: Path, content: bytes, message: 
     assert error.message.startswith(message)
 
 
+def test_loading_in_processes_gives_the_same_result(tmp_path: Path) -> None:
+    write(tmp_path / "ana" / "main.py", FIND)
+    write(tmp_path / "ana" / "roto.py", "def f(:\n")
+    write(tmp_path / "bob.py", AREA)
+    write(tmp_path / "eva" / "a.py", AREA)
+    write(tmp_path / "eva" / "b" / "c.py", FIND)
+    write(tmp_path / "vacia" / "notas.txt", "nada")
+
+    def summary(result):
+        return (
+            [
+                (s.name, s.files, [(u.name, u.file, u.tree.to_sexpr(), u.graph) for u in s.units])
+                for s in result.submissions
+            ],
+            result.errors,
+        )
+
+    assert summary(load_submissions(tmp_path, workers=2)) == summary(load_submissions(tmp_path))
+
+
 def test_input_must_be_a_folder(tmp_path: Path) -> None:
     write(tmp_path / "bob.py", FIND)
 

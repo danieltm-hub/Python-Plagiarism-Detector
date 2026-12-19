@@ -14,6 +14,8 @@ import re
 import subprocess
 import tempfile
 from collections.abc import Callable, Sequence
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,6 +30,7 @@ from plagio.units import Unit
 FORMAT = "plagio-extraccion"
 VERSION = 1
 CLONE_TIMEOUT = 300  # Seconds per repository.
+PARALLEL_CLONES = 8
 
 # Only public HTTPS URLs of GitHub repositories: no other hosts, no paths
 # inside the repository, no credentials in the URL.
@@ -134,33 +137,55 @@ def extract_repositories(
     token: str | None = None,
     progress: Callable[[int, int, RepositorySpec], None] | None = None,
     cloner: Callable[[str, Path, str | None], str] | None = None,
+    workers: int = 1,
 ) -> Extraction:
-    """Clone and analyse every repository; failures become loading errors."""
+    """Clone and analyse every repository; failures become loading errors.
+
+    ``PARALLEL_CLONES`` clones run at a time, since they mostly wait on the
+    network. With ``workers`` > 1 (0: one per CPU), the analysis runs in that
+    many processes. ``progress(done, total, spec)`` is called as each
+    repository is finished; the results keep the order of ``specs``.
+    """
     cloner = cloner or clone
-    submissions: list[Submission] = []
-    errors: list[LoadError] = []
-    with tempfile.TemporaryDirectory(prefix="plagio-") as workdir:
-        for number, spec in enumerate(specs, start=1):
-            if progress is not None:
-                progress(number, len(specs), spec)
-            folder = Path(workdir) / str(number)
+    workers = workers or os.cpu_count() or 1
+    with ExitStack() as stack:
+        workdir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="plagio-")))
+        analysis = stack.enter_context(ProcessPoolExecutor(workers)) if workers > 1 else None
+        clones = stack.enter_context(ThreadPoolExecutor(min(PARALLEL_CLONES, len(specs) or 1)))
+
+        def fetch(number: int, spec: RepositorySpec) -> tuple[Submission | None, list[LoadError]]:
+            folder = workdir / str(number)
             try:
                 commit = cloner(spec.url, folder, token)
             except RuntimeError as error:
-                errors.append(LoadError(spec.name, "", f"no se pudo clonar: {error}"))
-                continue
+                return None, [LoadError(spec.name, "", f"no se pudo clonar: {error}")]
             # Units of every size are kept: each plan applies its own minimum.
-            submission = load_folder(spec.name, folder, 1, errors)
+            if analysis is None:
+                submission, errors = load_folder(spec.name, folder, 1)
+            else:
+                submission, errors = analysis.submit(load_folder, spec.name, folder, 1).result()
             if submission is not None:
-                submissions.append(replace(submission, origin=spec.url, commit=commit))
+                submission = replace(submission, origin=spec.url, commit=commit)
+            return submission, errors
+
+        futures = {
+            clones.submit(fetch, number, spec): spec for number, spec in enumerate(specs, start=1)
+        }
+        for done, future in enumerate(as_completed(futures), start=1):
+            if progress is not None:
+                progress(done, len(specs), futures[future])
+        results = [future.result() for future in futures]
+
+    submissions = [submission for submission, _ in results if submission is not None]
+    errors = [error for _, found in results for error in found]
     return Extraction(name, _now(), tuple(submissions), tuple(errors))
 
 
-def extract_folder(folder: Path, name: str = "") -> Extraction:
+def extract_folder(folder: Path, name: str = "", workers: int = 1) -> Extraction:
     """An extraction of a local folder of submissions (D5), for local use and tests."""
     from plagio.submissions import load_submissions
 
-    loaded = load_submissions(folder, 1)
+    loaded = load_submissions(folder, 1, workers)
     return Extraction(name or folder.resolve().name, _now(), loaded.submissions, loaded.errors)
 
 

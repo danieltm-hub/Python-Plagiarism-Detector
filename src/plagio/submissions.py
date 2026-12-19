@@ -12,6 +12,8 @@ import io
 import os
 import re
 import tokenize
+from collections.abc import Callable, Sequence
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -69,38 +71,67 @@ class LoadResult:
 
 
 def load_submissions(
-    folder: str | os.PathLike[str], min_unit_size: int = DEFAULT_MIN_UNIT_SIZE
+    folder: str | os.PathLike[str],
+    min_unit_size: int = DEFAULT_MIN_UNIT_SIZE,
+    workers: int = 1,
 ) -> LoadResult:
     """Load every submission in ``folder``, sorted by name.
 
     A submission without any file that can be parsed is left out and reported.
-    Raises ``NotADirectoryError`` if ``folder`` is not a folder.
+    With ``workers`` > 1 (0: one per CPU), submissions are parsed in that many
+    processes. Raises ``NotADirectoryError`` if ``folder`` is not a folder.
     """
     root = Path(folder)
     if not root.is_dir():
         raise NotADirectoryError(f"no es una carpeta: {root}")
 
-    submissions: list[Submission] = []
-    errors: list[LoadError] = []
+    tasks: list[tuple[str, Path, list[Path], int]] = []
     for entry in sorted(root.iterdir(), key=lambda path: (path.name.casefold(), path.name)):
         if _is_hidden_or_ignored(entry.name):
             continue
         if entry.is_dir():
-            submission = load_folder(entry.name, entry, min_unit_size, errors)
+            tasks.append((entry.name, entry, _python_files(entry), min_unit_size))
         elif entry.is_file() and _is_python_file(entry.name):
-            submission = _load_submission(entry.name, root, [entry], min_unit_size, errors)
-        else:
-            continue
+            tasks.append((entry.name, root, [entry], min_unit_size))
+
+    submissions: list[Submission] = []
+    errors: list[LoadError] = []
+    for submission, found in parallel_map(_load_task, tasks, workers):
+        errors.extend(found)
         if submission is not None:
             submissions.append(submission)
     return LoadResult(tuple(submissions), tuple(errors))
 
 
 def load_folder(
-    name: str, folder: Path, min_unit_size: int, errors: list[LoadError]
-) -> Submission | None:
-    """Load ``folder`` as one submission called ``name``, appending problems to ``errors``."""
-    return _load_submission(name, folder, _python_files(folder), min_unit_size, errors)
+    name: str, folder: Path, min_unit_size: int
+) -> tuple[Submission | None, list[LoadError]]:
+    """Load ``folder`` as one submission called ``name``, and the problems found.
+
+    Plain arguments and results, so that it can run in another process.
+    """
+    return _load_task((name, folder, _python_files(folder), min_unit_size))
+
+
+def parallel_map[T, R](function: Callable[[T], R], items: Sequence[T], workers: int) -> list[R]:
+    """``[function(item) for item in items]``, in ``workers`` processes when > 1.
+
+    ``workers`` 0 means one per CPU. ``function`` and the items must be
+    picklable; results come back in the order of ``items``.
+    """
+    workers = min(workers or os.cpu_count() or 1, len(items))
+    if workers <= 1:
+        return [function(item) for item in items]
+    with ProcessPoolExecutor(workers) as pool:
+        return list(pool.map(function, items))
+
+
+def _load_task(
+    task: tuple[str, Path, list[Path], int],
+) -> tuple[Submission | None, list[LoadError]]:
+    name, base, paths, min_unit_size = task
+    errors: list[LoadError] = []
+    return _load_submission(name, base, paths, min_unit_size, errors), errors
 
 
 def _load_submission(

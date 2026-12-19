@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -356,11 +357,16 @@ def test_extract_from_a_repository_list(tmp_path: Path, monkeypatch, capsys) -> 
     lista.write_text("ana https://github.com/ana/t\nhttps://github.com/bob/t\n", encoding="utf-8")
 
     code, _, err = run_command(
-        capsys, main_extract, "--repos", str(lista), "-o", str(tmp_path / "e.json")
+        capsys,
+        main_extract,
+        *("--repos", str(lista), "-o", str(tmp_path / "e.json"), "--procesos", "2"),
     )
 
     assert code == 0
-    assert "[1/2] ana: https://github.com/ana/t" in err
+    assert "Clonando y analizando 2 repositorios (2 a la vez)" in err
+    # Progress comes as each clone finishes, in any order.
+    assert re.search(r"\[[12]/2\] ana: https://github.com/ana/t", err)
+    assert re.search(r"\[[12]/2\] bob/t: https://github.com/bob/t", err)
     assert "aviso: bob/t: no se pudo clonar: fatal: repository not found" in err
     data = json.loads((tmp_path / "e.json").read_text(encoding="utf-8"))
     assert [(s["nombre"], s["commit"]) for s in data["entregas"]] == [("ana", "f" * 40)]

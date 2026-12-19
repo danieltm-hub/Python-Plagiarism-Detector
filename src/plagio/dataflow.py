@@ -65,11 +65,15 @@ class DataGraph:
     labels: tuple[str, ...] = ()
     lines: tuple[int, ...] = ()
     edges: tuple[tuple[int, int], ...] = ()
-    # Weisfeiler–Lehman features (decision D12), computed once per graph.
+    # Weisfeiler–Lehman features (decision D12) and their total count,
+    # computed once per graph.
     features: Counter[str] = field(init=False, compare=False, repr=False)
+    total: int = field(init=False, compare=False, repr=False)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "features", _wl_features(self.labels, self.edges))
+        features = _wl_features(self.labels, self.edges)
+        object.__setattr__(self, "features", features)
+        object.__setattr__(self, "total", features.total())
 
     def __len__(self) -> int:
         return len(self.labels)
