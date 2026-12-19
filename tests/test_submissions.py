@@ -190,6 +190,8 @@ def test_encodings(tmp_path: Path) -> None:
         (b"x = 1\ny = 2\ns = '\xff'\n", "no se puede decodificar como utf-8"),
         (b"# -*- coding: nope -*-\nx = 1\n", "no se puede leer como código Python"),
         (b"x = 1\x00\n", "no se puede leer como código Python"),
+        # Past the lines that ``tokenize.detect_encoding`` inspects.
+        (b"x = 1\ny = 2\nz = 3\x00\n", "no se puede leer como código Python"),
     ],
 )
 def test_unreadable_files_are_reported(tmp_path: Path, content: bytes, message: str) -> None:

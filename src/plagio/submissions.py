@@ -161,6 +161,11 @@ def _read_source(path: Path) -> str:
     shows exactly the code that was analysed.
     """
     data = path.read_bytes()
+    # ``detect_encoding`` only rejects null bytes in the first two lines, and
+    # only since Python 3.13; anywhere else LibCST would report them as a
+    # syntax error. Checking the whole file gives the same answer everywhere.
+    if b"\0" in data:
+        raise SyntaxError("source code cannot contain null bytes")
     encoding, _ = tokenize.detect_encoding(io.BytesIO(data).readline)
     return data.decode(encoding)
 
