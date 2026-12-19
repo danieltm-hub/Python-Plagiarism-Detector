@@ -460,13 +460,28 @@ siguen como variables. Ambas cosas quedan como mejora posible.
 - Se resaltan las parejas que superan todas las etapas con corte. El plan por
   defecto (una etapa `control` con corte relativo de 2σ) reproduce el
   comportamiento de D7.
-- La página ofrece presets (*Datos → Control*, *Solo control*...) y un modo
-  personalizado.
+- La página ofrece presets y un modo personalizado. Los presets son:
+  - `control`: una etapa `control` con corte relativo de 2σ, el plan por defecto.
+  - `datos-control`: `datos-wl` por encima de su media, luego `control` ≥ 70 %.
+  - `datos`: `datos-wl` por encima de su media, luego `datos-ged` ≥ 70 %.
+  - `completo`: `datos-wl` por encima de su media, `datos-ged` ≥ 60 %,
+    `control` ≥ 60 %, y orden por la media de `control` y `datos-ged`.
 
 *Descartadas:* solo cascada; solo media ponderada.
 
-**Consecuencia sobre D7:** ya no se resaltan por separado las celdas de
-cobertura; para buscar copias parciales se usa la métrica `cobertura`.
+**Consecuencias:**
+- Sobre D7: ya no se resaltan por separado las celdas de cobertura; para buscar
+  copias parciales se usa la métrica `cobertura`.
+- El corte relativo de una etapa se calcula sobre las parejas que llegan a
+  ella. En la primera son todas; en las siguientes son pocas y de puntuación
+  alta, y media + 2σ puede ser inalcanzable (con 3 parejas, por ejemplo). Por
+  eso los presets usan el corte relativo solo en la primera etapa y cortes
+  absolutos después, y el reporte avisa cuando un corte relativo no se puede
+  superar.
+- Las escalas de los criterios difieren: con Weisfeiler–Lehman el código no
+  relacionado ronda el 10 % y una copia con nombres cambiados el 75 %, mientras
+  que con `control` y `datos-ged` rondan el 30 % y el 95 %. Un mismo corte
+  absoluto no significa lo mismo en todos.
 
 ## D14 — Publicación de los reportes
 

@@ -1,40 +1,13 @@
-"""Comparing every pair of submissions and flagging the outliers (decision D7)."""
+"""Relative threshold: flagging the outliers among a set of scores (decision D7)."""
 
 from __future__ import annotations
 
 import math
 import statistics
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Iterable
 from dataclasses import dataclass
-from itertools import combinations
-
-from plagio.similarity import Comparison, compare
-from plagio.submissions import Submission
 
 DEFAULT_SIGMAS = 2.0
-
-
-@dataclass(frozen=True, slots=True)
-class PairResult:
-    """Comparison of two submissions; ``a`` comes before ``b`` in the input order."""
-
-    a: Submission
-    b: Submission
-    comparison: Comparison
-
-
-def compare_all(
-    submissions: Sequence[Submission],
-    progress: Callable[[int, int], None] | None = None,
-) -> list[PairResult]:
-    """Compare every pair of submissions, calling ``progress(done, total)`` after each."""
-    pairs = list(combinations(submissions, 2))
-    results: list[PairResult] = []
-    for done, (a, b) in enumerate(pairs, start=1):
-        results.append(PairResult(a, b, compare(a.units, b.units)))
-        if progress is not None:
-            progress(done, len(pairs))
-    return results
 
 
 @dataclass(frozen=True, slots=True)
