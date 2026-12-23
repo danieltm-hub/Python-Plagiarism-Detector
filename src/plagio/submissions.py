@@ -24,7 +24,21 @@ from plagio.dataflow import build_data_graphs
 from plagio.units import DEFAULT_MIN_UNIT_SIZE, Unit, extract_units
 
 # Folders never searched, besides hidden ones (names starting with a dot).
-IGNORED_DIRS = frozenset({"__pycache__", "venv", ".venv", "env"})
+IGNORED_DIRS = frozenset(
+    {"__pycache__", "venv", ".venv", "env", "site-packages", "dist-packages", "node_modules"}
+)
+
+# Subfolders of a Python installation or virtual environment, whatever its name
+# (see _is_python_installation): the standard library, installed packages and
+# launchers, never the student's code. Compared in lower case.
+INSTALLATION_DIRS = frozenset(
+    {"bin", "dlls", "include", "lib", "lib64", "libs", "scripts", "share", "tcl", "tools"}
+)
+
+# Interpreters that mark an installation: python.exe beside it on Windows,
+# bin/python3 elsewhere.
+_WINDOWS_INTERPRETER = re.compile(r"pythonw?(\d+(\.\d+)?)?\.exe", re.IGNORECASE)
+_UNIX_INTERPRETER = re.compile(r"python(\d+(\.\d+)?)?")
 
 # Noise in LibCST messages: "parser error: ... at byte range 28..40".
 _PARSER_NOISE = re.compile(r"^parser error: | at byte range \d+\.\.\d+$")
@@ -166,19 +180,47 @@ def _load_submission(
 def _python_files(folder: Path) -> list[Path]:
     """``.py`` files under ``folder``, skipping ignored folders.
 
+    In a Python installation only the installation subfolders are skipped: a
+    virtual environment is often created in the root of the project, beside
+    the student's code.
+
     The order is stable: by name, with the files of a folder before those of
     its subfolders.
     """
     found: list[Path] = []
     for directory, dirnames, filenames in folder.walk():
-        # Pruning in place keeps the walk out of virtual environments.
-        dirnames[:] = sorted(d for d in dirnames if not _is_hidden_or_ignored(d))
+        installation = _is_python_installation(directory, dirnames, filenames)
+        # Pruning in place keeps the walk out of environments and packages.
+        dirnames[:] = sorted(
+            d
+            for d in dirnames
+            if not _is_hidden_or_ignored(d)
+            and not (installation and d.lower() in INSTALLATION_DIRS)
+        )
         found.extend(directory / f for f in sorted(filenames) if _is_python_file(f))
     return found
 
 
 def _is_hidden_or_ignored(name: str) -> bool:
     return name.startswith(".") or name in IGNORED_DIRS
+
+
+def _is_python_installation(directory: Path, dirnames: list[str], filenames: list[str]) -> bool:
+    """Whether ``directory`` holds a virtual environment or a bundled Python.
+
+    It does if it has a ``pyvenv.cfg``, a ``python.exe`` or a ``bin/python3``,
+    as venvs, the Windows installer and Unix builds leave them.
+    """
+    for name in filenames:
+        if name.lower() == "pyvenv.cfg" or _WINDOWS_INTERPRETER.fullmatch(name):
+            return True
+    if "bin" not in dirnames:
+        return False
+    try:
+        binaries = [entry.name for entry in (directory / "bin").iterdir()]
+    except OSError:
+        return False
+    return any(_UNIX_INTERPRETER.fullmatch(name) for name in binaries)
 
 
 def _is_python_file(name: str) -> bool:

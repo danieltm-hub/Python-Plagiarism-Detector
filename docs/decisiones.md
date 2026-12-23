@@ -223,6 +223,25 @@ subcarpetas por alumno.
   analizados con la ruta relativa a la entrega (`lib/busqueda.py`), que es la
   que aparece en las unidades.
 
+### Ajuste con entregas reales (2026-12-23)
+
+Al probar con proyectos reales apareció un proyecto de Godot que trae un
+Python completo para cada plataforma (`addons/pythonscript/windows-64`,
+`x11-64`…): 34 de sus 50 archivos `.py` eran de esa instalación (biblioteca
+estándar, `site-packages`, lanzadores de pip) y 2 ni siquiera parseaban. Dos
+alumnos con el mismo complemento parecerían copiarse.
+
+- **También se ignoran** `site-packages`, `dist-packages` y `node_modules`
+  (este puede traer `.py` de herramientas de Node), en cualquier lugar.
+- **Instalaciones y entornos con cualquier nombre:** una carpeta con
+  `pyvenv.cfg`, con `python.exe` o con `bin/python3` es una instalación. De
+  ella se ignoran sus carpetas de instalación (`Lib`, `Scripts`, `bin`,
+  `include`, `DLLs`, `tcl`…), sin distinguir mayúsculas, pero no los `.py`
+  que estén a su lado: a veces el entorno se crea en la raíz del proyecto.
+- Una carpeta `lib` o `bin` sin intérprete se lee como siempre.
+- En ese proyecto quedan sus 16 archivos y 0 errores; en otros 15 proyectos
+  reales de la misma tarea la carga no cambia.
+
 ## D6 — Implementación de los algoritmos
 
 **Decisión:** implementación propia de la distancia de edición entre árboles

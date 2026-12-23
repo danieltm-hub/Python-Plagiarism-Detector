@@ -110,7 +110,9 @@ uv run plagio ruta\a\entregas --criterios plan.json --procesos 0
 ```
 
 Cada elemento de la carpeta es una entrega: un archivo `.py` suelto o una
-subcarpeta con todos sus `.py`. El reporte se guarda en
+subcarpeta con todos sus `.py`. No se leen las carpetas ocultas, `__pycache__`,
+`site-packages`, `node_modules` ni los entornos virtuales o instalaciones de
+Python que vengan dentro, tengan el nombre que tengan. El reporte se guarda en
 `reporte-<carpeta>.html`, en la carpeta actual, y se abre en cualquier
 navegador sin conexión.
 
