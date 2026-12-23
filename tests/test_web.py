@@ -27,6 +27,16 @@ def test_page_knows_every_criterion() -> None:
         assert f'"{key}": "{criterion.title}"' in script or f'{key}: "{criterion.title}"' in script
 
 
+def test_every_button_of_the_page_does_something() -> None:
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    script = (WEB / "app.js").read_text(encoding="utf-8")
+    buttons = re.findall(r'<button\b[^>]*\bid="([^"]+)"', html)
+
+    assert len(buttons) == html.count("<button")
+    for button in buttons:
+        assert f'$("{button}").addEventListener("click", ' in script, button
+
+
 def test_page_only_loads_its_own_files() -> None:
     html = (WEB / "index.html").read_text(encoding="utf-8")
 

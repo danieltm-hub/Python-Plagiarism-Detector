@@ -422,6 +422,10 @@
 
   // Lanzar y seguir los workflows ---------------------------------------------------
 
+  function iniciarEjecuciones() {
+    $("actualizar").addEventListener("click", () => actualizarEjecuciones());
+  }
+
   async function lanzar(paso, entradas, salida) {
     try {
       const repositorio = repositorioActual();
@@ -593,5 +597,6 @@
   iniciarAcceso();
   iniciarExtraccion();
   iniciarComparacion();
+  iniciarEjecuciones();
   cargarReportes();
 })();
