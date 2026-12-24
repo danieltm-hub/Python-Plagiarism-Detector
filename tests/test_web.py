@@ -81,6 +81,10 @@ def test_page_and_workflow_agree_on_the_results() -> None:
     declared = set(re.findall(r"^ {6}(\w+):$", workflow.split("permissions:")[0], re.M))
     sent = script.split('await lanzar("comparar", {')[1].split("}, ")[0]
     assert set(re.findall(r"^ {6}(\w+)[:,]", sent, re.M)) | {"solicitud"} == declared
+    # Every input is used; the name was once only in the title of the run.
+    steps = workflow.split("jobs:")[1]
+    for name in declared:
+        assert f"inputs.{name} }}}}" in steps, name
     assert 'const RAMA_RESULTADOS = "resultados";' in script
     assert "rama=resultados" in publisher
 

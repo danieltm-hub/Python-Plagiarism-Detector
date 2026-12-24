@@ -302,6 +302,12 @@ def build_compare_parser() -> argparse.ArgumentParser:
     )
     _add_plan_options(options)
     _add_default_plan_options(options)
+    options.add_argument(
+        "--nombre",
+        default="",
+        metavar="TEXTO",
+        help="nombre del reporte en el resumen y el índice (por defecto, el de la extracción)",
+    )
     options.add_argument("--resumen", type=Path, metavar="RUTA", help="resumen en Markdown")
     options.add_argument(
         "--metadatos", type=Path, metavar="RUTA", help="datos del reporte para el índice (JSON)"
@@ -327,6 +333,7 @@ def main_compare(argv: Sequence[str] | None = None) -> int:
         parser.error(str(error))
 
     name = loaded.name or args.extraccion.stem
+    report_name = args.nombre.strip() or name
     _info(f"Extracción {name}: creada el {loaded.created}.")
     _report_loading(loaded.submissions, loaded.errors)
     result = _run(loaded.submissions, plan, args.procesos)
@@ -336,12 +343,15 @@ def main_compare(argv: Sequence[str] | None = None) -> int:
         return 1
     if args.resumen is not None:
         text = markdown_summary(
-            result, loaded.errors, title=f"Reporte de plagio — {name}", report_url=args.enlace
+            result,
+            loaded.errors,
+            title=f"Reporte de plagio — {report_name}",
+            report_url=args.enlace,
         )
         if not _write(args.resumen, text):
             return 1
     if args.metadatos is not None:
-        data = metadata(result, loaded.errors, name=name, created=loaded.created)
+        data = metadata(result, loaded.errors, name=report_name, created=loaded.created)
         if not _write(args.metadatos, json.dumps(data, ensure_ascii=False, indent=1) + "\n"):
             return 1
     print(f"Reporte guardado en {args.salida.resolve()}")

@@ -142,7 +142,7 @@ comandos que también se pueden usar a mano:
 ```powershell
 uv run plagio-extraer --repos repositorios.txt -o extraccion.json --nombre tarea3
 uv run plagio-extraer --carpeta ruta\a\entregas -o extraccion.json
-uv run plagio-comparar extraccion.json --criterios completo -o reporte.html --resumen resumen.md
+uv run plagio-comparar extraccion.json --criterios completo -o reporte.html --nombre "tarea3 completo" --resumen resumen.md
 uv run plagio-publicar reporte.html ruta\a\resultados --id 1 --metadatos metadatos.json
 ```
 

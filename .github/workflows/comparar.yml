@@ -64,6 +64,7 @@ jobs:
       - name: Comparar
         env:
           CRITERIOS: ${{ inputs.criterios }}
+          NOMBRE: ${{ inputs.nombre }}
         run: |
           # Un preset por su nombre, o el plan en JSON escrito a un archivo.
           if [[ "$CRITERIOS" =~ ^[a-z-]+$ ]]; then
@@ -75,6 +76,7 @@ jobs:
           mkdir -p reporte
           uv run --frozen plagio-comparar "$RUNNER_TEMP/entrada/extraccion.json" \
             --criterios "$plan" --procesos 0 \
+            --nombre="$NOMBRE" \
             -o reporte/index.html \
             --resumen reporte/resumen.md \
             --metadatos reporte/metadatos.json
