@@ -315,7 +315,20 @@ def test_extract_compare_and_publish(course: Path, tmp_path: Path, capsys) -> No
     assert "Extracción <code>tarea3</code>" in report.read_text(encoding="utf-8")
     assert summary.read_text(encoding="utf-8").startswith("## Reporte de plagio — tarea3\n")
     assert "[Abrir el reporte](https://x.io/r/1/)" in summary.read_text(encoding="utf-8")
-    assert json.loads(meta.read_text(encoding="utf-8"))["entregas"] == 3
+    data = json.loads(meta.read_text(encoding="utf-8"))
+    assert data["entregas"] == 3
+    assert data["nombre"] == "tarea3"  # Without --nombre, the one of the extraction.
+
+    paths = ["-o", str(report), "--resumen", str(summary), "--metadatos", str(meta)]
+    code, _, err = run_command(
+        capsys, main_compare, str(extraction), *paths, "--nombre=-tarea3 completo"
+    )
+    assert code == 0, err
+    assert summary.read_text(encoding="utf-8").startswith(
+        "## Reporte de plagio — -tarea3 completo\n"
+    )
+    assert json.loads(meta.read_text(encoding="utf-8"))["nombre"] == "-tarea3 completo"
+    assert "Extracción <code>tarea3</code>" in report.read_text(encoding="utf-8")
 
     site = tmp_path / "sitio"
     code, out, err = run_command(
@@ -335,7 +348,11 @@ def test_extract_compare_and_publish(course: Path, tmp_path: Path, capsys) -> No
     (entry,) = json.loads((site / "reportes" / "indice.json").read_text(encoding="utf-8"))[
         "reportes"
     ]
-    assert entry["id"] == "42" and entry["nombre"] == "tarea3" and entry["run"] == "https://x/1"
+    assert (
+        entry["id"] == "42"
+        and entry["nombre"] == "-tarea3 completo"
+        and entry["run"] == "https://x/1"
+    )
 
 
 def test_extract_from_a_repository_list(tmp_path: Path, monkeypatch, capsys) -> None:
