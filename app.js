@@ -1,11 +1,13 @@
 // Página del detector de plagio (D10): lanza los workflows «Extraer» y
-// «Comparar» con la API de GitHub y lista los reportes publicados (D14).
-// El token solo vive en este navegador y solo se envía a api.github.com.
+// «Comparar» en el repositorio de cada persona y muestra los reportes guardados
+// en él (D15). El token solo vive en este navegador y solo se envía a
+// api.github.com; el sitio no guarda resultados de nadie.
 (() => {
   "use strict";
 
   const API = "https://api.github.com";
   const WORKFLOWS = { extraer: "extraer.yml", comparar: "comparar.yml" };
+  const RAMA_RESULTADOS = "resultados";
   const CRITERIOS = {
     control: "Flujo de control",
     "datos-wl": "Datos (Weisfeiler–Lehman)",
@@ -44,13 +46,18 @@
   const URL_REPO =
     /^https:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/;
   const NOMBRE_ENTREGA = /^[\p{L}\p{N}_@+-][\p{L}\p{N}_ .@+\/-]{0,99}$/u;
+  const ID_REPORTE = /^[A-Za-z0-9_-]{1,64}$/;
   const NOMBRE_REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
 
   const $ = (id) => document.getElementById(id);
   const estado = {
-    ramaPorDefecto: null,
+    // Datos del repositorio ya comprobado; null hasta comprobar el acceso.
+    acceso: null,
+    // Cambia con el token o el repositorio: lo pedido antes se descarta.
+    sesion: 0,
     ejecuciones: [],
     reportes: new Map(),
+    abierto: null,
     plan: copia(PRESETS["datos-control"]),
     preset: "datos-control",
     temporizador: null,
@@ -59,34 +66,46 @@
   // Acceso ------------------------------------------------------------------------
 
   function iniciarAcceso() {
-    $("repositorio").value = localStorage.getItem("plagio.repositorio") || repositorioDelSitio();
+    $("repositorio").value = localStorage.getItem("plagio.repositorio") || "";
     const guardado = localStorage.getItem("plagio.token");
     $("token").value = guardado || sessionStorage.getItem("plagio.token") || "";
     $("recordar").checked = Boolean(guardado);
 
     $("repositorio").addEventListener("change", () => {
       localStorage.setItem("plagio.repositorio", $("repositorio").value.trim());
-      estado.ramaPorDefecto = null;
+      olvidarResultados();
     });
-    $("token").addEventListener("change", guardarToken);
+    $("token").addEventListener("change", () => {
+      guardarToken();
+      olvidarResultados();
+    });
     $("recordar").addEventListener("change", guardarToken);
     $("olvidar").addEventListener("click", () => {
       $("token").value = "";
       $("recordar").checked = false;
       guardarToken();
+      olvidarResultados();
       mostrar("estado-acceso", "Token olvidado.", "");
     });
     $("comprobar").addEventListener("click", comprobarAcceso);
     if ($("token").value && $("repositorio").value) comprobarAcceso();
   }
 
-  function repositorioDelSitio() {
-    // https://usuario.github.io/repositorio/ → usuario/repositorio
-    const host = location.hostname;
-    if (!host.endsWith(".github.io")) return "";
-    const usuario = host.slice(0, -".github.io".length);
-    const primero = location.pathname.split("/").filter(Boolean)[0];
-    return `${usuario}/${primero || host}`;
+  // Nada de una persona o de un repositorio debe quedar a la vista de otro.
+  function olvidarResultados() {
+    clearTimeout(estado.temporizador);
+    estado.sesion += 1;
+    estado.acceso = null;
+    estado.ejecuciones = [];
+    estado.reportes = new Map();
+    cerrarReporte();
+    vaciar("lista-ejecuciones", 5, "Comprueba el acceso para verlas.");
+    vaciar("lista-reportes", 7, "Comprueba el acceso para verlos.");
+    $("extraccion").replaceChildren(
+      el("option", { value: "" }, "(comprueba el acceso para ver las extracciones)"));
+    $("aviso-publico").hidden = true;
+    $("guardar").checked = false;
+    for (const id of ["estado-acceso", "estado-ejecuciones", "estado-comparacion"]) mostrar(id, "", "");
   }
 
   function guardarToken() {
@@ -97,43 +116,72 @@
   }
 
   async function comprobarAcceso() {
+    olvidarResultados();
+    const sesion = estado.sesion;
     try {
-      const repositorio = repositorioActual();
       mostrar("estado-acceso", "Comprobando…", "");
-      const datos = await api(`/repos/${repositorio}`);
-      estado.ramaPorDefecto = datos.default_branch;
-      await api(`/repos/${repositorio}/actions/workflows/${WORKFLOWS.extraer}`);
-      mostrar("estado-acceso", `Acceso correcto a ${datos.full_name}.`, "bien");
+      await asegurarAcceso();
       await actualizarEjecuciones();
     } catch (error) {
-      mostrar("estado-acceso", error.message, "mal");
+      if (sesion === estado.sesion) mostrar("estado-acceso", error.message, "mal");
     }
+  }
+
+  // Comprueba una vez que el repositorio es de quien tiene el token y que está
+  // listo; devuelve su nombre.
+  async function asegurarAcceso() {
+    const repositorio = repositorioActual();
+    if (estado.acceso) return repositorio;
+    const sesion = estado.sesion;
+    const datos = await api(`/repos/${repositorio}`);
+    if (!datos.permissions?.push) {
+      throw new Error("Ese repositorio no es tuyo: usa tu propia copia, en la que puedas escribir.");
+    }
+    const flujo = await api(
+      `/repos/${repositorio}/contents/.github/workflows/${WORKFLOWS.comparar}`, { crudo: true });
+    if (!/^ {6}guardar:/m.test(flujo)) {
+      throw new Error("La copia del detector en ese repositorio es antigua: actualízala.");
+    }
+    await api(`/repos/${repositorio}/actions/workflows/${WORKFLOWS.extraer}`);
+    comprobarSesion(sesion);
+    estado.acceso = { rama: datos.default_branch, privado: datos.private };
+    $("aviso-publico").hidden = datos.private;
+    $("guardar").checked = datos.private;
+    mostrar("estado-acceso",
+      `Acceso correcto a ${datos.full_name} (${datos.private ? "privado" : "público"}).`, "bien");
+    return repositorio;
+  }
+
+  function comprobarSesion(sesion) {
+    if (sesion !== estado.sesion) throw new Error("Cambió el acceso: vuelve a intentarlo.");
   }
 
   function repositorioActual() {
     const repositorio = $("repositorio").value.trim();
     if (!NOMBRE_REPO.test(repositorio)) {
-      throw new Error("Escribe el repositorio de ejecución como usuario/repositorio.");
+      throw new Error("Escribe tu repositorio como usuario/repositorio.");
     }
     if (!$("token").value.trim()) throw new Error("Falta el token de GitHub.");
     return repositorio;
   }
 
-  async function api(ruta, opciones = {}) {
+  // Con «crudo» devuelve el texto de un archivo en lugar de JSON.
+  async function api(ruta, { crudo = false, ...opciones } = {}) {
     const cabeceras = {
-      Accept: "application/vnd.github+json",
+      Accept: crudo ? "application/vnd.github.raw+json" : "application/vnd.github+json",
       Authorization: `Bearer ${$("token").value.trim()}`,
       "X-GitHub-Api-Version": "2022-11-28",
     };
     if (opciones.body) cabeceras["Content-Type"] = "application/json";
     let respuesta;
     try {
-      respuesta = await fetch(API + ruta, { ...opciones, headers: cabeceras });
+      respuesta = await fetch(API + ruta, { cache: "no-store", ...opciones, headers: cabeceras });
     } catch {
       throw new Error("No se pudo contactar con GitHub (¿sin conexión?).");
     }
     if (respuesta.ok) {
       const texto = await respuesta.text();
+      if (crudo) return texto;
       return texto ? JSON.parse(texto) : null;
     }
     let detalle = "";
@@ -142,7 +190,9 @@
     } catch {
       // Sin cuerpo JSON.
     }
-    throw new Error(explicarError(respuesta.status, detalle));
+    const error = new Error(explicarError(respuesta.status, detalle));
+    error.codigo = respuesta.status;
+    throw error;
   }
 
   function explicarError(codigo, detalle) {
@@ -151,11 +201,13 @@
       return "Se alcanzó el límite de peticiones de GitHub; espera unos minutos.";
     }
     if (codigo === 403) {
-      return "El token no tiene permiso: necesita Actions con lectura y escritura sobre el repositorio.";
+      return "El token no tiene permiso: necesita Actions (lectura y escritura) y Contents " +
+        "(lectura) sobre tu repositorio.";
     }
     if (codigo === 404) {
       return "No se encuentra el repositorio o el workflow. Comprueba el nombre, que el token " +
-        "incluya ese repositorio y que los workflows estén en la rama por defecto.";
+        "incluya ese repositorio con Actions y Contents, y que los workflows estén en la rama " +
+        "por defecto.";
     }
     return `GitHub respondió ${codigo}${detalle ? `: ${detalle}` : ""}.`;
   }
@@ -416,7 +468,7 @@
       extraccion,
       criterios: planParaEnviar(),
       nombre: nombre || "reporte",
-      publicar: $("publicar").checked ? "true" : "false",
+      guardar: $("guardar").checked ? "true" : "false",
     }, "estado-comparacion");
   }
 
@@ -427,20 +479,27 @@
   }
 
   async function lanzar(paso, entradas, salida) {
+    let sesion = estado.sesion;
     try {
-      const repositorio = repositorioActual();
-      if (!estado.ramaPorDefecto) {
-        estado.ramaPorDefecto = (await api(`/repos/${repositorio}`)).default_branch;
+      if (!estado.acceso) {
+        // La casilla «Guardar» depende de si el repositorio es público.
+        await asegurarAcceso();
+        await actualizarEjecuciones();
+        mostrar(salida, "Acceso comprobado: revisa las opciones y vuelve a lanzar.", "");
+        return;
       }
+      const repositorio = await asegurarAcceso();
+      sesion = estado.sesion;
       // La API no devuelve el run: se busca por la solicitud que va en su nombre.
       const solicitud = crypto.randomUUID().slice(0, 8);
       await api(`/repos/${repositorio}/actions/workflows/${WORKFLOWS[paso]}/dispatches`, {
         method: "POST",
-        body: JSON.stringify({ ref: estado.ramaPorDefecto, inputs: { ...entradas, solicitud } }),
+        body: JSON.stringify({ ref: estado.acceso.rama, inputs: { ...entradas, solicitud } }),
       });
       mostrar(salida, "Lanzado; esperando a que GitHub cree el run…", "bien");
       for (let intento = 0; intento < 12; intento++) {
         await esperar(5000);
+        if (sesion !== estado.sesion) return;
         await actualizarEjecuciones();
         const run = estado.ejecuciones.find((r) => r.display_title.endsWith(`[${solicitud}]`));
         if (run) {
@@ -450,19 +509,23 @@
       }
       mostrar(salida, "GitHub aún no muestra el run; pulsa «Actualizar» en un momento.", "");
     } catch (error) {
-      mostrar(salida, error.message, "mal");
+      if (sesion === estado.sesion) mostrar(salida, error.message, "mal");
     }
   }
 
   async function actualizarEjecuciones() {
     clearTimeout(estado.temporizador);
+    const sesion = estado.sesion;
     try {
-      const repositorio = repositorioActual();
+      const repositorio = await asegurarAcceso();
       const [extracciones, comparaciones] = await Promise.all(
         Object.values(WORKFLOWS).map((archivo) =>
           api(`/repos/${repositorio}/actions/workflows/${archivo}/runs?per_page=30`)),
       );
-      await cargarReportes();
+      // Después de los runs: un run terminado ya ha guardado su reporte.
+      const reportes = await leerIndice(repositorio);
+      if (sesion !== estado.sesion) return;
+      dibujarReportes(reportes);
       estado.ejecuciones = [...extracciones.workflow_runs, ...comparaciones.workflow_runs]
         .sort((a, b) => b.created_at.localeCompare(a.created_at));
       dibujarEjecuciones();
@@ -472,7 +535,7 @@
         estado.temporizador = setTimeout(actualizarEjecuciones, 15000);
       }
     } catch (error) {
-      mostrar("estado-ejecuciones", error.message, "mal");
+      if (sesion === estado.sesion) mostrar("estado-ejecuciones", error.message, "mal");
     }
   }
 
@@ -482,7 +545,7 @@
       const enlaces = [el("a", { href: run.html_url, target: "_blank", rel: "noopener noreferrer" }, "run")];
       const reporte = estado.reportes.get(String(run.id));
       if (paso === "Comparar" && reporte) {
-        enlaces.push(" · ", el("a", { href: reporte.ruta }, "reporte"));
+        enlaces.push(" · ", botonReporte(reporte, "reporte"));
       }
       return el("tr", {},
         el("td", {}, paso),
@@ -528,26 +591,94 @@
     return run.conclusion === "success" ? "bien" : "mal";
   }
 
-  // Reportes publicados -------------------------------------------------------------
+  // Reportes guardados en el repositorio de cada persona -----------------------------
 
-  async function cargarReportes() {
-    let entradas = [];
+  function iniciarReportes() {
+    $("cerrar-reporte").addEventListener("click", cerrarReporte);
+    $("descargar-reporte").addEventListener("click", descargarReporte);
+  }
+
+  async function leerIndice(repositorio) {
+    let texto;
     try {
-      const respuesta = await fetch("reportes/indice.json", { cache: "no-store" });
-      if (respuesta.ok) entradas = (await respuesta.json()).reportes || [];
-    } catch {
-      // Sin índice todavía (o la página se abrió como archivo local).
+      texto = await api(rutaResultado(repositorio, "indice.json"), { crudo: true });
+    } catch (error) {
+      if (error.codigo === 404) return []; // Todavía no se ha guardado ninguno.
+      throw error;
     }
-    estado.reportes = new Map(entradas.map((e) => [String(e.id), e]));
-    const filas = entradas.map((e) => el("tr", {},
-      el("td", {}, el("a", { href: e.ruta }, e.nombre || `Reporte ${e.id}`)),
+    const entradas = JSON.parse(texto).reportes;
+    return Array.isArray(entradas) ? entradas.filter((e) => ID_REPORTE.test(e?.id)) : [];
+  }
+
+  function rutaResultado(repositorio, archivo) {
+    return `/repos/${repositorio}/contents/reportes/${archivo}?ref=${RAMA_RESULTADOS}`;
+  }
+
+  function dibujarReportes(entradas) {
+    estado.reportes = new Map(entradas.map((e) => [e.id, e]));
+    if (!entradas.length) {
+      vaciar("lista-reportes", 7, "Aún no hay reportes guardados en tu repositorio.");
+      return;
+    }
+    $("lista-reportes").replaceChildren(...entradas.map((e) => el("tr", {},
+      el("td", {}, e.nombre || `Reporte ${e.id}`),
       el("td", {}, e.publicado ? fecha(e.publicado) : "—"),
       el("td", { className: "numero" }, String(e.entregas ?? "—")),
       el("td", { className: "numero" }, String(e.parejas ?? "—")),
       el("td", { className: "numero" }, String(e.resaltadas ?? "—")),
-      el("td", {}, resumenCriterios(e.criterios))));
-    $("lista-reportes").replaceChildren(...(filas.length ? filas
-      : [el("tr", {}, el("td", { colSpan: 6, className: "vacio" }, "Aún no hay reportes publicados."))]));
+      el("td", {}, resumenCriterios(e.criterios)),
+      el("td", {}, botonReporte(e, "ver")))));
+  }
+
+  function botonReporte(entrada, texto) {
+    const boton = el("button", { type: "button", className: "enlace" }, texto);
+    boton.addEventListener("click", () => abrirReporte(entrada));
+    return boton;
+  }
+
+  async function abrirReporte(entrada) {
+    cerrarReporte();
+    const sesion = estado.sesion;
+    const nombre = entrada.nombre || `Reporte ${entrada.id}`;
+    try {
+      mostrar("estado-reporte", "Abriendo…", "");
+      const repositorio = await asegurarAcceso();
+      const html = await api(rutaResultado(repositorio, `${entrada.id}/index.html`), { crudo: true });
+      if (sesion !== estado.sesion) return;
+      estado.abierto = { nombre, html };
+      $("titulo-reporte").textContent = nombre;
+      // Sin allow-same-origin: el reporte no puede leer el token ni la página.
+      const marco = el("iframe", { title: nombre });
+      marco.setAttribute("sandbox", "allow-scripts allow-popups allow-popups-to-escape-sandbox");
+      marco.src = "visor.html";
+      const entregar = (evento) => {
+        if (evento.source !== marco.contentWindow || evento.data !== "visor-listo") return;
+        removeEventListener("message", entregar);
+        marco.contentWindow.postMessage(html, "*");
+      };
+      addEventListener("message", entregar);
+      $("marco-reporte").replaceChildren(marco);
+      $("reporte").hidden = false;
+      mostrar("estado-reporte", "", "");
+      $("reporte").scrollIntoView();
+    } catch (error) {
+      if (sesion === estado.sesion) mostrar("estado-reporte", error.message, "mal");
+    }
+  }
+
+  function cerrarReporte() {
+    estado.abierto = null;
+    $("reporte").hidden = true;
+    $("marco-reporte").replaceChildren();
+    mostrar("estado-reporte", "", "");
+  }
+
+  function descargarReporte() {
+    if (!estado.abierto) return;
+    const url = URL.createObjectURL(new Blob([estado.abierto.html], { type: "text/html" }));
+    const archivo = estado.abierto.nombre.replace(/[^\p{L}\p{N}._-]+/gu, "-");
+    el("a", { href: url, download: `${archivo}.html` }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
   }
 
   function resumenCriterios(plan) {
@@ -574,6 +705,11 @@
     if (elegida !== undefined) select.value = elegida;
   }
 
+  function vaciar(id, columnas, texto) {
+    $(id).replaceChildren(
+      el("tr", {}, el("td", { colSpan: columnas, className: "vacio" }, texto)));
+  }
+
   function mostrar(id, texto, clase) {
     const nodo = $(id);
     nodo.textContent = texto;
@@ -594,9 +730,9 @@
     return new Promise((resolver) => setTimeout(resolver, ms));
   }
 
-  iniciarAcceso();
   iniciarExtraccion();
   iniciarComparacion();
   iniciarEjecuciones();
-  cargarReportes();
+  iniciarReportes();
+  iniciarAcceso();
 })();
