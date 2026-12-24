@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<!-- Marco aislado para ver un reporte (D15). El reporte lleva sus scripts
+     dentro; aquí se ejecutan sin red y sin acceso a la página ni al token. -->
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Reporte</title>
+</head>
+<body>
+<script>
+  // Solo funciona dentro de un <iframe sandbox> sin allow-same-origin: si otra
+  // web lo abriera sin aislar, el reporte podría leer el token guardado.
+  if (self.origin === "null" && parent !== self) {
+    addEventListener("message", (evento) => {
+      if (evento.source !== parent || typeof evento.data !== "string") return;
+      document.open();
+      document.write(evento.data);
+      document.close();
+      // GitHub no se deja ver en un marco: sus enlaces se abren aparte.
+      for (const enlace of document.querySelectorAll('a[href^="https://"]')) {
+        enlace.target = "_blank";
+        enlace.rel = "noopener noreferrer";
+      }
+    }, { once: true });
+    parent.postMessage("visor-listo", "*");
+  }
+</script>
+</body>
+</html>

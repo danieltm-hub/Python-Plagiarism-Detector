@@ -21,46 +21,56 @@ ponderada. Las decisiones de diseño y sus motivos están en
 
 ## En GitHub Actions, desde una página web
 
-El repositorio incluye una página (`web/`) y dos workflows para usar el
-detector sin instalar nada:
+La página está en <https://danieltm-hub.github.io/Python-Plagiarism-Detector/>.
+Es la misma para todos, pero no guarda resultados: **cada persona trabaja en su
+propia copia de este repositorio**, privada o pública, y da a la página un token
+que solo sirve para esa copia. Allí corren dos workflows:
 
 1. **Extraer** ([`extraer.yml`](.github/workflows/extraer.yml)): recibe los
    links de los repositorios de las entregas, los clona y guarda sus árboles y
    grafos como artefacto del run.
 2. **Comparar** ([`comparar.yml`](.github/workflows/comparar.yml)): toma una
-   extracción y un plan de criterios, genera el reporte y lo publica en GitHub
-   Pages, en `reportes/<id del run>/`.
+   extracción y un plan de criterios y genera el reporte. Si se pide, lo guarda
+   en la rama `resultados` de la copia, de donde lo lee la página.
 
 ```mermaid
 flowchart LR
-  P[Página en GitHub Pages] -- token, workflow_dispatch --> E[Extraer]
-  E -- artefacto extraccion.json --> C[Comparar]
-  P -- token, workflow_dispatch --> C
-  C -- push a gh-pages --> R[reportes/&lt;run&gt;/ + indice.json]
-  R -- sin token --> P
+  P[Página común, sin datos] -- token propio --> E
+  P -- token propio --> C
+  subgraph Copia[Tu copia del repositorio]
+    E[Extraer] -- artefacto extraccion.json --> C[Comparar]
+    C --> R[rama resultados]
+  end
+  R -- token propio --> P
 ```
 
-### Puesta en marcha (una vez)
+### Puesta en marcha (cada persona, una vez)
 
-1. Fusiona los workflows en la rama por defecto: GitHub solo deja lanzar un
-   `workflow_dispatch` que esté en ella.
-2. Lanza una vez el workflow **Página** (pestaña *Actions → Página → Run
-   workflow*) para crear la rama `gh-pages`, o lanza directamente una
-   comparación.
-3. Activa Pages: *Settings → Pages → Build and deployment → Deploy from a
-   branch → `gh-pages` / `(root)`*. La página queda en
-   `https://<usuario>.github.io/<repositorio>/`.
-4. Crea un token de grano fino solo para este repositorio con el permiso
-   *Actions: Read and write*. La página lo guarda en el navegador y solo lo
+1. [Crea tu copia](https://github.com/new?template_owner=danieltm-hub&template_name=Python-Plagiarism-Detector&visibility=private)
+   desde la plantilla y elige *Private* para que solo tú veas los resultados. Un
+   *fork* no sirve para esto: el de un repositorio público es siempre público.
+2. Crea un token de grano fino **solo para tu copia**, con *Actions: Read and
+   write* y *Contents: Read-only*. La página lo guarda en el navegador y solo lo
    envía a `api.github.com`.
-5. Opcional, para clonar repositorios privados de los alumnos: crea el secreto
-   `PLAGIO_TOKEN` (*Settings → Secrets and variables → Actions*) con un token
-   que tenga lectura de contenidos de esos repositorios.
+3. Escribe en la página `tu-usuario/tu-copia` y el token, y pulsa *Comprobar
+   acceso*.
+4. Opcional, para clonar repositorios privados de los alumnos: crea en tu copia
+   el secreto `PLAGIO_TOKEN` (*Settings → Secrets and variables → Actions*) con
+   un token que tenga lectura de contenidos de esos repositorios.
 
-> **Los reportes publicados son públicos** (GitHub Pages es público salvo en
-> GitHub Enterprise): cualquiera con el enlace ve el código de las entregas y el
-> ranking. Desmarca *Publicar* en la página para dejar el reporte solo como
-> artefacto del run.
+> **Si tu copia es pública, sus resultados también lo son:** cualquiera puede ver
+> en GitHub los runs, las extracciones y la rama `resultados`. La página lo avisa
+> y no marca *Guardar* por defecto.
+
+Los repositorios privados gastan los minutos de Actions incluidos en la cuenta de
+cada persona. La copia no se actualiza sola cuando cambia este repositorio.
+
+### Mantener la página (solo este repositorio)
+
+- *Settings → General → Template repository* debe estar marcado para que
+  funcione el enlace de crear la copia.
+- *Settings → Pages → Deploy from a branch → `gh-pages` / `(root)`*. El workflow
+  **Página** publica `web/` en esa rama cuando cambia en `main`.
 
 También se pueden lanzar los workflows a mano desde *Actions → Run workflow*;
 en el formulario, los repositorios se separan con `;`.
@@ -133,7 +143,7 @@ comandos que también se pueden usar a mano:
 uv run plagio-extraer --repos repositorios.txt -o extraccion.json --nombre tarea3
 uv run plagio-extraer --carpeta ruta\a\entregas -o extraccion.json
 uv run plagio-comparar extraccion.json --criterios completo -o reporte.html --resumen resumen.md
-uv run plagio-publicar reporte.html ruta\a\gh-pages --id 1 --metadatos metadatos.json
+uv run plagio-publicar reporte.html ruta\a\resultados --id 1 --metadatos metadatos.json
 ```
 
 `repositorios.txt` tiene una entrega por línea: `URL` o `nombre URL`, solo

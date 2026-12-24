@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Publica en la rama gh-pages (D14): la página de web/ en la raíz y, si se
-# indica, un reporte en reportes/<id>/ con su entrada en reportes/indice.json.
+# Publica en una rama aparte de este repositorio:
+#   - sin reporte, la página de web/ en la rama gh-pages (D14);
+#   - con reporte, el reporte en la rama resultados (D15): reportes/<id>/ y su
+#     entrada en reportes/indice.json, que la página lee con el token.
 #
-# Uso: publicar-sitio.sh CODIGO [CARPETA_DEL_REPORTE ID]
+# Uso: publicar-rama.sh CODIGO [CARPETA_DEL_REPORTE ID]
 #
 #   CODIGO               copia del repositorio hecha con actions/checkout (sus
 #                        credenciales sirven para hacer push).
@@ -20,7 +22,11 @@ set -euo pipefail
 codigo=$(cd "$1" && pwd)
 reporte=${2:-}
 id=${3:-}
-sitio="${RUNNER_TEMP:-/tmp}/sitio-gh-pages"
+rama=gh-pages
+if [ -n "$reporte" ]; then
+  rama=resultados
+fi
+sitio="${RUNNER_TEMP:-/tmp}/rama-publicada"
 
 git -C "$codigo" config user.name "github-actions[bot]"
 git -C "$codigo" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -36,25 +42,24 @@ done
 for intento in 1 2 3 4 5; do
   git -C "$codigo" worktree remove --force "$sitio" 2>/dev/null || rm -rf "$sitio"
   git -C "$codigo" worktree prune
-  git -C "$codigo" branch -D gh-pages >/dev/null 2>&1 || true
-  if git -C "$codigo" fetch --quiet --depth 1 origin gh-pages 2>/dev/null; then
-    git -C "$codigo" worktree add --quiet -B gh-pages "$sitio" FETCH_HEAD
+  git -C "$codigo" branch -D $rama >/dev/null 2>&1 || true
+  if git -C "$codigo" fetch --quiet --depth 1 origin $rama 2>/dev/null; then
+    git -C "$codigo" worktree add --quiet -B $rama "$sitio" FETCH_HEAD
   else
-    echo "La rama gh-pages no existe todavía: se crea."
-    git -C "$codigo" worktree add --quiet --orphan -b gh-pages "$sitio"
+    echo "La rama $rama no existe todavía: se crea."
+    git -C "$codigo" worktree add --quiet --orphan -b $rama "$sitio"
   fi
 
-  # La página: todo lo de la raíz menos los reportes se sustituye por web/.
-  find "$sitio" -mindepth 1 -maxdepth 1 ! -name .git ! -name reportes -exec rm -rf {} +
-  cp -R "$codigo/web/." "$sitio/"
-  touch "$sitio/.nojekyll"
-
-  mensaje="Página actualizada desde ${GITHUB_SHA:-local}"
   if [ -n "$reporte" ]; then
     uv run --project "$codigo" --frozen --quiet plagio-publicar \
       "$reporte/index.html" "$sitio" --id "$id" \
       --metadatos "$reporte/metadatos.json" "${extras[@]}"
     mensaje="Reporte $id"
+  else
+    find "$sitio" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+    cp -R "$codigo/web/." "$sitio/"
+    touch "$sitio/.nojekyll"
+    mensaje="Página actualizada desde ${GITHUB_SHA:-local}"
   fi
 
   git -C "$sitio" add -A
@@ -63,13 +68,13 @@ for intento in 1 2 3 4 5; do
     exit 0
   fi
   git -C "$sitio" commit --quiet -m "$mensaje"
-  if git -C "$sitio" push --quiet origin HEAD:gh-pages; then
-    echo "Publicado en gh-pages (intento $intento)."
+  if git -C "$sitio" push --quiet origin HEAD:$rama; then
+    echo "Publicado en $rama (intento $intento)."
     exit 0
   fi
   echo "::warning::Otro run publicó a la vez; se reintenta (intento $intento)."
   sleep $((intento * 5))
 done
 
-echo "::error::No se pudo publicar en gh-pages tras 5 intentos."
+echo "::error::No se pudo publicar en $rama tras 5 intentos."
 exit 1

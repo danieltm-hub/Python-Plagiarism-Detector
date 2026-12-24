@@ -35,7 +35,7 @@ jobs:
         run: uv run --frozen pytest -q
 
   extremo-a-extremo:
-    name: Extraer, comparar y publicar
+    name: Extraer, comparar y guardar
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -75,7 +75,7 @@ jobs:
           # Dos copias idénticas: la pareja supera todas las etapas.
           grep -q '"resaltadas": 1' "$RUNNER_TEMP/metadatos.json"
 
-      - name: Publicar en una carpeta
+      - name: Guardar en una carpeta
         run: |
           uv run --frozen plagio-publicar "$RUNNER_TEMP/reporte.html" "$RUNNER_TEMP/sitio" \
             --id 1 --metadatos "$RUNNER_TEMP/metadatos.json"

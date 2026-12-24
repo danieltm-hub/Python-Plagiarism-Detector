@@ -1,5 +1,6 @@
-# Paso 2 (D10, D13, D14): compara las entregas de una extracción con un plan
-# de criterios, deja el reporte como artefacto y lo publica en GitHub Pages.
+# Paso 2 (D10, D13, D15): compara las entregas de una extracción con un plan
+# de criterios, deja el reporte como artefacto y, si se pide, lo guarda en la
+# rama «resultados» de este mismo repositorio, donde lo lee la página.
 name: Comparar
 
 run-name: "Comparar ${{ inputs.nombre }} [${{ inputs.solicitud || 'manual' }}]"
@@ -20,11 +21,11 @@ on:
         description: Nombre del reporte
         required: true
         type: string
-      publicar:
-        description: Publicar el reporte en GitHub Pages (será público)
+      guardar:
+        description: Guardar el reporte en la rama «resultados» (visible para quien vea el repositorio)
         required: false
         type: boolean
-        default: true
+        default: false
       solicitud:
         description: Identificador de la solicitud (lo pone la página; puede quedar vacío)
         required: false
@@ -41,7 +42,6 @@ jobs:
     permissions:
       contents: read
       actions: read # Descargar el artefacto de otro run.
-      pages: read # Conocer la dirección del sitio.
     steps:
       - uses: actions/checkout@v6
         with:
@@ -64,8 +64,6 @@ jobs:
       - name: Comparar
         env:
           CRITERIOS: ${{ inputs.criterios }}
-          GH_TOKEN: ${{ github.token }}
-          PUBLICAR: ${{ inputs.publicar }}
         run: |
           # Un preset por su nombre, o el plan en JSON escrito a un archivo.
           if [[ "$CRITERIOS" =~ ^[a-z-]+$ ]]; then
@@ -74,22 +72,12 @@ jobs:
             plan="$RUNNER_TEMP/plan.json"
             printf '%s' "$CRITERIOS" > "$plan"
           fi
-          enlace=""
-          if [ "$PUBLICAR" = "true" ]; then
-            sitio=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .html_url 2>/dev/null || true)
-            if [ -n "$sitio" ]; then
-              enlace="${sitio%/}/reportes/$GITHUB_RUN_ID/"
-            else
-              echo "::warning::GitHub Pages no está activado: Settings → Pages → Deploy from a branch → gh-pages."
-            fi
-          fi
           mkdir -p reporte
           uv run --frozen plagio-comparar "$RUNNER_TEMP/entrada/extraccion.json" \
             --criterios "$plan" --procesos 0 \
             -o reporte/index.html \
             --resumen reporte/resumen.md \
-            --metadatos reporte/metadatos.json \
-            --enlace "$enlace"
+            --metadatos reporte/metadatos.json
           cat reporte/resumen.md >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
@@ -99,13 +87,13 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-  publicar:
+  guardar:
     needs: comparar
-    if: ${{ inputs.publicar }}
+    if: ${{ inputs.guardar }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: write # Push a la rama gh-pages.
+      contents: write # Push a la rama resultados.
       actions: read
     steps:
       - uses: actions/checkout@v6
@@ -121,11 +109,11 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
             --name reporte --dir "$RUNNER_TEMP/reporte"
 
-      - name: Publicar en gh-pages
+      - name: Guardar en la rama resultados
         env:
           INDICE_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           INDICE_SOLICITUD: ${{ inputs.solicitud }}
           INDICE_EXTRACCION: ${{ inputs.extraccion }}
         run: |
           export INDICE_PUBLICADO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          bash codigo/.github/scripts/publicar-sitio.sh codigo "$RUNNER_TEMP/reporte" "$GITHUB_RUN_ID"
+          bash codigo/.github/scripts/publicar-rama.sh codigo "$RUNNER_TEMP/reporte" "$GITHUB_RUN_ID"
