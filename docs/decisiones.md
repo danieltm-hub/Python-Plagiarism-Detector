@@ -609,3 +609,5 @@ repositorio, público o privado, y solo ve los resultados de ese repositorio.
   `allow-same-origin` y sin red, porque contiene código de terceros y no debe
   poder leer el token. El visor se niega a funcionar sin ese aislamiento.
 - Las copias no se actualizan solas.
+- El CI y la publicación automática de la página solo corren en el repositorio
+  original. En una copia privada el CI fallaba al clonarse a sí misma.
