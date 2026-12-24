@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- El token solo sale hacia api.github.com; nada de scripts ni estilos de fuera. -->
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; connect-src 'self' https://api.github.com; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Detector de plagio</title>
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+<main>
+<header>
+  <h1>Detector de plagio</h1>
+  <p class="ayuda">Extrae el código de los repositorios de las entregas y compáralas con la
+  combinación de criterios que elijas. Los cálculos corren en GitHub Actions; los reportes
+  se publican en este sitio.</p>
+</header>
+
+<section id="acceso">
+  <h2>Acceso</h2>
+  <div class="campos">
+    <label>Repositorio de ejecución
+      <input id="repositorio" placeholder="usuario/repositorio" autocomplete="off" spellcheck="false">
+    </label>
+    <label>Token de GitHub
+      <input id="token" type="password" placeholder="github_pat_…" autocomplete="off" spellcheck="false">
+    </label>
+  </div>
+  <label class="casilla"><input id="recordar" type="checkbox"> Recordar el token en este
+    navegador (si no, se olvida al cerrar la pestaña)</label>
+  <div class="acciones">
+    <button id="comprobar" type="button">Comprobar acceso</button>
+    <button id="olvidar" type="button" class="secundario">Olvidar el token</button>
+    <span id="estado-acceso" class="estado" role="status"></span>
+  </div>
+  <details>
+    <summary>¿Qué token necesito?</summary>
+    <ol>
+      <li>Abre <a href="https://github.com/settings/personal-access-tokens/new" target="_blank"
+        rel="noopener noreferrer">Fine-grained tokens → Generate new token</a>.</li>
+      <li>En <em>Repository access</em> elige <em>Only select repositories</em> y marca solo el
+        repositorio de ejecución.</li>
+      <li>En <em>Permissions → Repository permissions</em> da a <em>Actions</em> el permiso
+        <em>Read and write</em> (lanzar y seguir los workflows). No hace falta nada más.</li>
+      <li>Ponle una caducidad corta. El token solo se guarda en este navegador y solo se envía a
+        <code>api.github.com</code>.</li>
+    </ol>
+    <p>Para clonar repositorios privados de los alumnos, el repositorio de ejecución necesita
+    además el secreto <code>PLAGIO_TOKEN</code> (un token con lectura de contenidos de esos
+    repositorios): <em>Settings → Secrets and variables → Actions</em>.</p>
+  </details>
+</section>
+
+<section id="extraer">
+  <h2>1. Extraer</h2>
+  <p class="ayuda">Clona cada repositorio y guarda sus árboles de control y grafos de datos.
+  Una extracción sirve para varias comparaciones.</p>
+  <label>Nombre de la extracción
+    <input id="nombre-extraccion" placeholder="tarea-3" maxlength="100">
+  </label>
+  <label>Repositorios, uno por línea: <code>URL</code> o <code>nombre URL</code>
+    <textarea id="repositorios" rows="8" spellcheck="false"
+      placeholder="https://github.com/ana/tarea3&#10;Bob Pérez https://github.com/bob/tarea-3"></textarea>
+  </label>
+  <p id="validacion-repositorios" class="estado" role="status"></p>
+  <div class="acciones">
+    <button id="lanzar-extraccion" type="button">Lanzar la extracción</button>
+  </div>
+</section>
+
+<section id="comparar">
+  <h2>2. Comparar</h2>
+  <label>Extracción
+    <select id="extraccion"><option value="">(comprueba el acceso para ver las extracciones)</option></select>
+  </label>
+  <label>Nombre del reporte
+    <input id="nombre-reporte" placeholder="tarea-3 · datos → control" maxlength="100">
+  </label>
+
+  <fieldset>
+    <legend>Criterios</legend>
+    <div id="presets" class="opciones"></div>
+    <p id="descripcion-preset" class="ayuda"></p>
+    <div id="personalizado" hidden>
+      <p class="ayuda">Las etapas se aplican en orden: cada una calcula su criterio solo para las
+      parejas que siguen vivas y se queda con las que superan su corte. Un corte relativo
+      (media + K·σ) se calcula sobre las parejas que llegan a su etapa: úsalo en la primera; en
+      las siguientes conviene un corte absoluto o «las N mejores».</p>
+      <ol id="etapas"></ol>
+      <div class="acciones"><button id="nueva-etapa" type="button" class="secundario">Añadir etapa</button></div>
+      <div class="campos">
+        <label>Orden final
+          <select id="orden-por"></select>
+        </label>
+        <label>Métrica del orden
+          <select id="orden-metrica"></select>
+        </label>
+        <label>Tamaño mínimo de unidad
+          <input id="tamano-minimo" type="number" min="1" step="1" value="3">
+        </label>
+      </div>
+      <div id="pesos" class="campos" hidden></div>
+      <p id="avisos-plan" class="estado" role="status"></p>
+    </div>
+    <details>
+      <summary>Plan en JSON</summary>
+      <pre id="plan-json"></pre>
+    </details>
+  </fieldset>
+
+  <label class="casilla"><input id="publicar" type="checkbox" checked> Publicar el reporte en
+    este sitio. <strong>Será público:</strong> cualquiera con el enlace verá el código de las
+    entregas y el ranking.</label>
+  <div class="acciones">
+    <button id="lanzar-comparacion" type="button">Lanzar la comparación</button>
+    <span id="estado-comparacion" class="estado" role="status"></span>
+  </div>
+</section>
+
+<section id="ejecuciones">
+  <h2>Ejecuciones recientes</h2>
+  <div class="acciones">
+    <button id="actualizar" type="button" class="secundario">Actualizar</button>
+    <span id="estado-ejecuciones" class="estado" role="status"></span>
+  </div>
+  <table>
+    <thead><tr><th>Paso</th><th>Nombre</th><th>Estado</th><th>Fecha</th><th></th></tr></thead>
+    <tbody id="lista-ejecuciones"><tr><td colspan="5" class="vacio">Comprueba el acceso para verlas.</td></tr></tbody>
+  </table>
+</section>
+
+<section id="reportes">
+  <h2>Reportes publicados</h2>
+  <table>
+    <thead><tr><th>Nombre</th><th>Publicado</th><th>Entregas</th><th>Parejas</th>
+      <th>Resaltadas</th><th>Criterios</th></tr></thead>
+    <tbody id="lista-reportes"><tr><td colspan="6" class="vacio">Cargando…</td></tr></tbody>
+  </table>
+</section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
