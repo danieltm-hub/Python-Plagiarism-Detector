@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from plagio.matching import max_weight_matching
@@ -48,31 +48,76 @@ class Comparison:
     matches: tuple[UnitMatch, ...]
 
 
-def compare(units_a: Sequence[Unit], units_b: Sequence[Unit]) -> Comparison:
-    """Pair the units of two submissions and score the pair."""
-    if not units_a or not units_b:
-        return Comparison(0.0, 0.0, 0.0, ())
+def tree_size(unit: Unit) -> int:
+    """Size of a unit for the control criterion: nodes of its structural tree."""
+    return unit.size
 
-    similarities = [[unit_similarity(a, b) for b in units_b] for a in units_a]
+
+@dataclass(frozen=True, slots=True)
+class IndexedComparison:
+    """A ``Comparison`` whose matches are ``(row, column, similarity)`` indices.
+
+    Cheap to send between processes; ``resolve`` turns it into a ``Comparison``.
+    """
+
+    similarity: float
+    coverage_a: float
+    coverage_b: float
+    matches: tuple[tuple[int, int, float], ...]
+
+    def resolve(self, units_a: Sequence[Unit], units_b: Sequence[Unit]) -> Comparison:
+        return Comparison(
+            self.similarity,
+            self.coverage_a,
+            self.coverage_b,
+            tuple(UnitMatch(units_a[i], units_b[j], s) for i, j, s in self.matches),
+        )
+
+
+def compare(
+    units_a: Sequence[Unit],
+    units_b: Sequence[Unit],
+    similarity: Callable[[Unit, Unit], float] = unit_similarity,
+    size: Callable[[Unit], int] = tree_size,
+) -> Comparison:
+    """Pair the units of two submissions and score the pair.
+
+    ``similarity`` and ``size`` define the criterion (D13); by default, the
+    structural tree (D4).
+    """
+    return compare_indexed(units_a, units_b, similarity, size).resolve(units_a, units_b)
+
+
+def compare_indexed(
+    units_a: Sequence[Unit],
+    units_b: Sequence[Unit],
+    similarity: Callable[[Unit, Unit], float] = unit_similarity,
+    size: Callable[[Unit], int] = tree_size,
+) -> IndexedComparison:
+    """Like ``compare``, with the matches given as indices into the inputs."""
+    if not units_a or not units_b:
+        return IndexedComparison(0.0, 0.0, 0.0, ())
+
+    sizes_a = [size(unit) for unit in units_a]
+    sizes_b = [size(unit) for unit in units_b]
+    similarities = [[similarity(a, b) for b in units_b] for a in units_a]
     # Weighting by size makes the matching maximise the symmetric score itself.
     weights = [
-        [similarity * (a.size + b.size) for similarity, b in zip(row, units_b, strict=True)]
-        for row, a in zip(similarities, units_a, strict=True)
+        [value * (size_a + size_b) for value, size_b in zip(row, sizes_b, strict=True)]
+        for row, size_a in zip(similarities, sizes_a, strict=True)
     ]
     matches = sorted(
-        (
-            UnitMatch(units_a[row], units_b[column], similarities[row][column])
-            for row, column in max_weight_matching(weights)
-        ),
-        key=lambda match: match.similarity,
+        ((row, column, similarities[row][column]) for row, column in max_weight_matching(weights)),
+        key=lambda match: match[2],
         reverse=True,
     )
 
-    size_a = sum(unit.size for unit in units_a)
-    size_b = sum(unit.size for unit in units_b)
-    return Comparison(
-        similarity=sum(m.similarity * (m.a.size + m.b.size) for m in matches) / (size_a + size_b),
-        coverage_a=sum(m.similarity * m.a.size for m in matches) / size_a,
-        coverage_b=sum(m.similarity * m.b.size for m in matches) / size_b,
+    total_a, total_b = sum(sizes_a), sum(sizes_b)
+    if total_a == 0 or total_b == 0:
+        return IndexedComparison(0.0, 0.0, 0.0, ())
+    return IndexedComparison(
+        similarity=sum(s * (sizes_a[i] + sizes_b[j]) for i, j, s in matches) / (total_a + total_b),
+        coverage_a=sum(s * sizes_a[i] for i, _, s in matches) / total_a,
+        coverage_b=sum(s * sizes_b[j] for _, j, s in matches) / total_b,
         matches=tuple(matches),
     )

@@ -1,10 +1,11 @@
-"""Self-contained HTML report (decision D7).
+"""Self-contained HTML report (decisions D7 and D13).
 
-The ranking of pairs, the summary per submission and the loading errors are
-static HTML. The code of every submission is embedded once as JSON, together
-with its units and the matches of every pair, and ``assets/report.js`` builds
-the side-by-side view of a pair when it is opened, so the file grows with the
-number of submissions rather than with the number of pairs.
+The plan followed, the ranking of pairs, the summary per submission and the
+loading errors are static HTML. The code of every submission is embedded once
+as JSON, together with its units and the matches of every pair for every
+criterion computed, and ``assets/report.js`` builds the side-by-side view of a
+pair when it is opened, so the file grows with the number of submissions
+rather than with the number of pairs.
 """
 
 from __future__ import annotations
@@ -18,8 +19,11 @@ from html import escape
 from importlib.resources import files
 from typing import Any
 
-from plagio.analysis import DEFAULT_SIGMAS, PairResult, Threshold, relative_threshold
+from plagio.analysis import Threshold
+from plagio.criteria import CRITERIA
 from plagio.labels import Label
+from plagio.pipeline import PairOutcome, PlanResult, StageSummary
+from plagio.plan import METRICS, WEIGHTED, Plan
 from plagio.submissions import LoadError, Submission
 from plagio.tree import Node
 from plagio.units import Unit
@@ -27,43 +31,40 @@ from plagio.units import Unit
 # Only the line breaks Python itself recognises, so that line numbers agree
 # with LibCST: ``str.splitlines`` would also split on form feeds and others.
 _LINE_BREAK = re.compile(r"\r\n|\r|\n")
+NBSP = "\u00a0"
 
 
 def render_report(
-    submissions: Sequence[Submission],
-    pairs: Sequence[PairResult],
+    result: PlanResult,
     errors: Sequence[LoadError] = (),
     *,
     source: str = "",
-    sigmas: float = DEFAULT_SIGMAS,
+    source_kind: str = "Carpeta",
     generated_at: datetime | None = None,
 ) -> str:
-    """Return the whole report as one HTML document."""
+    """Return the whole report as one HTML document.
+
+    ``source`` names what was analysed (a folder, an extraction), and
+    ``source_kind`` says which of the two it is.
+    """
+    submissions = result.submissions
     index = {id(submission): k for k, submission in enumerate(submissions)}
-    ordered = sorted(
-        pairs,
-        key=lambda pair: (-pair.comparison.similarity, index[id(pair.a)], index[id(pair.b)]),
-    )
-    similarity = relative_threshold((p.comparison.similarity for p in pairs), sigmas)
-    coverage = relative_threshold(
-        (c for p in pairs for c in (p.comparison.coverage_a, p.comparison.coverage_b)), sigmas
-    )
+    computed = [key for key in result.plan.criteria() if _was_computed(result, key)]
     when = (generated_at or datetime.now()).strftime("%d/%m/%Y %H:%M")
     title = f"Reporte de plagio — {source}" if source else "Reporte de plagio"
 
-    counts = [
-        _plural(len(submissions), "entrega", "entregas"),
-        _plural(len(pairs), "pareja", "parejas"),
-    ]
-    if errors:
-        counts.append(_plural(len(errors), "error de carga", "errores de carga"))
-    meta = [f"Generado el {when}", *counts]
+    meta = [f"Generado el {when}"]
     if source:
-        meta.insert(0, f"Carpeta <code>{escape(source)}</code>")
+        meta.insert(0, f"{escape(source_kind)} <code>{escape(source)}</code>")
+    meta.append(_plural(len(submissions), "entrega", "entregas"))
+    meta.append(_plural(len(result.pairs), "pareja", "parejas"))
+    if errors:
+        meta.append(_plural(len(errors), "error de carga", "errores de carga"))
 
     sections = [
-        _pairs_section(ordered, index, similarity, coverage),
-        _submissions_section(submissions, ordered, similarity, coverage),
+        _plan_section(result),
+        _pairs_section(result, index, computed),
+        _submissions_section(result),
     ]
     if errors:
         sections.append(_errors_section(errors))
@@ -72,104 +73,190 @@ def render_report(
         title=escape(title),
         css=_asset("report.css"),
         meta=" · ".join(meta),
-        threshold=_threshold_text(similarity, coverage, ordered),
         sections="\n".join(sections),
-        data=_json_for_script(_payload(submissions, ordered, index)),
+        data=_json_for_script(_payload(result, index, computed)),
         js=_asset("report.js"),
     )
 
 
-# Static sections -----------------------------------------------------------
+def _was_computed(result: PlanResult, criterion: str) -> bool:
+    return any(criterion in pair.comparisons for pair in result.pairs)
 
 
-def _pairs_section(
-    ordered: Sequence[PairResult],
-    index: dict[int, int],
-    similarity: Threshold,
-    coverage: Threshold,
-) -> str:
+# Static sections -----------------------------------------------------------------
+
+
+def _plan_section(result: PlanResult) -> str:
+    plan = result.plan
+    items = [_stage_text(number, summary) for number, summary in enumerate(result.stages, 1)]
+    body = f"<ol>{''.join(f'<li>{item}</li>' for item in items)}</ol>" if items else ""
+    if not result.pairs:
+        body += "<p>No hay parejas que comparar.</p>"
+    body += f"<p>Orden final: {_ranking_text(plan)}.</p>"
+
+    flagged = sum(pair.flagged for pair in result.pairs)
+    if plan.filters:
+        body += (
+            f"<p>Se resaltan las parejas que superan todas las etapas: "
+            f"<strong>{_plural(flagged, 'pareja', 'parejas')}</strong>.</p>"
+        )
+    elif plan.stages:
+        body += "<p>Ninguna etapa filtra, así que no se resalta ninguna pareja.</p>"
+    body += (
+        f'<p class="ayuda">Tamaño mínimo de unidad: {plan.min_size} (nodos del árbol de '
+        "control o sentencias del grafo de datos, según el criterio). Las columnas de cada "
+        "criterio muestran su similitud; las coberturas están en el detalle.</p>"
+    )
+    return _SECTION.format(id="criterios", title="Criterios", body=body)
+
+
+def _stage_text(number: int, summary: StageSummary) -> str:
+    stage = summary.stage
+    criterion = CRITERIA[stage.criterion]
+    text = (
+        f"<strong>{escape(criterion.title)}</strong>, {escape(METRICS[stage.metric])}, "
+        f"{escape(stage.cutoff.describe()).replace(' %', NBSP + '%')}"
+    )
+    statistics = summary.statistics
+    if statistics is not None and statistics.sigmas:
+        k = f"{statistics.sigmas:g}"
+        text += (
+            f" ({_percent(statistics.mean)} + {k} × {_percent(statistics.std)} = "
+            f"{_percent(statistics.value)})"
+        )
+    elif statistics is not None:
+        text += f" ({_percent(statistics.value)})"
+    elif summary.threshold is not None and stage.cutoff.kind == "mejores":
+        text += f" (la última, {_percent(summary.threshold)})"
+    text += f": {summary.before} → <strong>{summary.after}</strong> parejas."
+    if statistics is not None and summary.before and not statistics.reachable:
+        text += f" {_unreachable_text(statistics)}"
+    return f"Etapa {number}: {text}"
+
+
+def _unreachable_text(statistics: Threshold) -> str:
+    pairs, students = _minimum_for(statistics.sigmas)
+    return (
+        f"Con {_plural(statistics.count, 'pareja', 'parejas')} ninguna puede superar "
+        f"media + {statistics.sigmas:g}σ; hacen falta al menos {pairs} parejas "
+        f"({students} entregas)."
+    )
+
+
+def _ranking_text(plan: Plan) -> str:
+    ranking = plan.ranking
+    metric = escape(METRICS[ranking.metric])
+    if ranking.by != WEIGHTED:
+        return f"{escape(CRITERIA[ranking.by].title)} ({metric})"
+    total = sum(ranking.weights.values())
+    parts = ", ".join(
+        f"{escape(CRITERIA[key].title)} {_percent(weight / total)}"
+        for key, weight in ranking.weights.items()
+    )
+    return f"media ponderada de la {metric}: {parts}"
+
+
+def _pairs_section(result: PlanResult, index: dict[int, int], computed: list[str]) -> str:
+    if not result.pairs:
+        return ""
+    stages = len(result.plan.stages)
+    headers = [
+        '<th data-type="num">#</th>',
+        '<th data-type="text">Entrega A</th>',
+        '<th data-type="text">Entrega B</th>',
+        '<th data-type="num" aria-sort="descending">Puntuación</th>',
+        *(f'<th data-type="num">{escape(CRITERIA[key].title)}</th>' for key in computed),
+    ]
+    if stages:
+        headers.append('<th data-type="num">Etapas</th>')
+
     rows = []
-    for rank, pair in enumerate(ordered):
-        c = pair.comparison
-        flagged = similarity.exceeded_by(c.similarity)
+    for rank, pair in enumerate(result.pairs):
+        cells = [
+            f'<td data-value="{rank + 1}">{rank + 1}</td>',
+            f'<td><a href="#pareja-{rank}">{escape(pair.a.name)}</a></td>',
+            f"<td>{escape(pair.b.name)}</td>",
+            _score_cell(pair.score, pair.flagged),
+        ]
+        for key in computed:
+            comparison = pair.comparisons.get(key)
+            cells.append(_score_cell(comparison.similarity if comparison else None, False))
+        if stages:
+            cells.append(
+                f'<td data-value="{pair.stages_passed}">{pair.stages_passed}/{stages}</td>'
+            )
         rows.append(
-            f'<tr data-pair="{rank}"{_class("sospechosa", flagged)}>'
-            f'<td data-value="{rank + 1}">{rank + 1}</td>'
-            f'<td><a href="#pareja-{rank}">{escape(pair.a.name)}</a></td>'
-            f"<td>{escape(pair.b.name)}</td>"
-            f"{_score_cell(c.similarity, flagged)}"
-            f"{_score_cell(c.coverage_a, coverage.exceeded_by(c.coverage_a))}"
-            f"{_score_cell(c.coverage_b, coverage.exceeded_by(c.coverage_b))}"
-            f'<td data-value="{len(c.matches)}">{len(c.matches)}</td>'
-            "</tr>"
+            f'<tr data-pair="{rank}"{_class("sospechosa", pair.flagged)}>{"".join(cells)}</tr>'
         )
-    if not rows:
-        return _SECTION.format(
-            id="parejas", title="Parejas", body="<p>No hay parejas que comparar.</p>"
-        )
+
     body = (
         '<p class="ayuda">Pulsa una fila para ver sus unidades emparejadas lado a lado, '
         "o una cabecera para ordenar.</p>"
-        '<table class="ordenable" id="tabla-parejas"><thead><tr>'
-        '<th data-type="num">#</th>'
-        '<th data-type="text">Entrega A</th>'
-        '<th data-type="text">Entrega B</th>'
-        '<th data-type="num" aria-sort="descending">Similitud</th>'
-        '<th data-type="num">Cobertura de A</th>'
-        '<th data-type="num">Cobertura de B</th>'
-        '<th data-type="num">Unidades emparejadas</th>'
-        f"</tr></thead><tbody>{''.join(rows)}</tbody></table>"
+        f'<table class="ordenable" id="tabla-parejas"><thead><tr>{"".join(headers)}</tr>'
+        f"</thead><tbody>{''.join(rows)}</tbody></table>"
     )
     return _SECTION.format(id="parejas", title="Parejas", body=body)
 
 
-def _submissions_section(
-    submissions: Sequence[Submission],
-    ordered: Sequence[PairResult],
-    similarity: Threshold,
-    coverage: Threshold,
-) -> str:
-    # ``ordered`` goes from most to least similar, so the first pair seen for
-    # a submission is its closest one.
-    closest: dict[int, tuple[int, PairResult]] = {}
-    for rank, pair in enumerate(ordered):
+def _submissions_section(result: PlanResult) -> str:
+    # Pairs are in final order, so the first one seen for a submission is its closest.
+    closest: dict[int, tuple[int, PairOutcome]] = {}
+    for rank, pair in enumerate(result.pairs):
         closest.setdefault(id(pair.a), (rank, pair))
         closest.setdefault(id(pair.b), (rank, pair))
+    show_origin = any(submission.origin for submission in result.submissions)
 
     rows = []
-    for submission in submissions:
-        cells = (
-            f"<td>{escape(submission.name)}</td>"
+    for submission in result.submissions:
+        # Units large enough for at least one of the criteria of the plan.
+        compared = {
+            id(unit)
+            for key in result.plan.criteria()
+            for unit in result.eligible_units(submission, key)
+        }
+        cells = f"<td>{escape(submission.name)}</td>"
+        if show_origin:
+            cells += f"<td>{_origin_cell(submission)}</td>"
+        cells += (
             f'<td data-value="{len(submission.files)}">{len(submission.files)}</td>'
-            f'<td data-value="{len(submission.units)}">{len(submission.units)}</td>'
+            f'<td data-value="{len(compared)}">{len(compared)}</td>'
         )
         if id(submission) in closest:
             rank, pair = closest[id(submission)]
-            is_a = pair.a is submission
-            other = pair.b if is_a else pair.a
-            c = pair.comparison
-            own = c.coverage_a if is_a else c.coverage_b
+            other = pair.b if pair.a is submission else pair.a
             cells += (
                 f'<td><a href="#pareja-{rank}">{escape(other.name)}</a></td>'
-                f"{_score_cell(c.similarity, similarity.exceeded_by(c.similarity))}"
-                f"{_score_cell(own, coverage.exceeded_by(own))}"
+                f"{_score_cell(pair.score, pair.flagged)}"
             )
         else:
-            cells += '<td>—</td><td data-value="-1">—</td><td data-value="-1">—</td>'
+            cells += '<td>—</td><td data-value="-1">—</td>'
         rows.append(f"<tr>{cells}</tr>")
+
+    origin_header = '<th data-type="text">Origen</th>' if show_origin else ""
     body = (
-        '<p class="ayuda">La pareja más parecida de cada entrega, y qué parte de la '
-        "entrega cubre esa pareja.</p>"
+        '<p class="ayuda">La pareja mejor situada de cada entrega en el orden final. '
+        "Las unidades son las que alcanzan el tamaño mínimo en algún criterio.</p>"
         '<table class="ordenable"><thead><tr>'
         '<th data-type="text" aria-sort="ascending">Entrega</th>'
+        f"{origin_header}"
         '<th data-type="num">Archivos</th>'
         '<th data-type="num">Unidades</th>'
         '<th data-type="text">Más parecida</th>'
-        '<th data-type="num">Similitud</th>'
-        '<th data-type="num">Su cobertura</th>'
+        '<th data-type="num">Puntuación</th>'
         f"</tr></thead><tbody>{''.join(rows)}</tbody></table>"
     )
     return _SECTION.format(id="entregas", title="Entregas", body=body)
+
+
+def _origin_cell(submission: Submission) -> str:
+    if not submission.origin:
+        return ""
+    text = escape(submission.origin)
+    if submission.origin.startswith("https://"):
+        text = f'<a href="{escape(submission.origin)}" rel="noreferrer">{text}</a>'
+    if submission.commit:
+        text += f" <code>{escape(submission.commit[:7])}</code>"
+    return text
 
 
 def _errors_section(errors: Sequence[LoadError]) -> str:
@@ -187,30 +274,6 @@ def _errors_section(errors: Sequence[LoadError]) -> str:
     return _SECTION.format(id="errores", title="Errores de carga", body=body)
 
 
-def _threshold_text(
-    similarity: Threshold, coverage: Threshold, ordered: Sequence[PairResult]
-) -> str:
-    if not ordered:
-        return ""
-    k = f"{similarity.sigmas:g}"
-    text = (
-        f"Se resaltan las parejas cuya similitud supera la media más {k} desviaciones "
-        f"típicas: {_percent(similarity.mean)} + {k} × {_percent(similarity.std)} = "
-        f"<strong>{_percent(similarity.value)}</strong>."
-    )
-    if similarity.reachable:
-        flagged = sum(similarity.exceeded_by(p.comparison.similarity) for p in ordered)
-        text += f" {_plural(flagged, 'pareja lo supera', 'parejas lo superan')}."
-    else:
-        pairs, students = _minimum_for(similarity.sigmas)
-        text += (
-            f" Con {_plural(similarity.count, 'pareja', 'parejas')} ninguna puede superarlo; "
-            f"hacen falta al menos {pairs} parejas ({students} entregas)."
-        )
-    text += f" Las coberturas se resaltan con la misma regla: umbral {_percent(coverage.value)}."
-    return text
-
-
 def _minimum_for(sigmas: float) -> tuple[int, int]:
     """Fewest pairs, and submissions giving them, for which an outlier is possible."""
     pairs = 2
@@ -222,7 +285,9 @@ def _minimum_for(sigmas: float) -> tuple[int, int]:
     return pairs, students
 
 
-def _score_cell(value: float, highlighted: bool) -> str:
+def _score_cell(value: float | None, highlighted: bool) -> str:
+    if value is None:
+        return '<td data-value="-1">—</td>'
     return f'<td data-value="{value:.4f}"{_class("alta", highlighted)}>{_percent(value)}</td>'
 
 
@@ -232,7 +297,7 @@ def _class(name: str, condition: bool) -> str:
 
 def _percent(value: float) -> str:
     # Rounded like ``Math.round`` on the 4-decimal value of the JSON, so the
-    # ranking and the detail view never disagree by one point.
+    # tables and the detail view never disagree by one point.
     return f"{math.floor(round(value, 4) * 100 + 0.5)} %"
 
 
@@ -240,15 +305,13 @@ def _plural(count: int, singular: str, plural: str) -> str:
     return f"{count} {singular if count == 1 else plural}"
 
 
-# Data for the detail view --------------------------------------------------
+# Data for the detail view --------------------------------------------------------
 
 
-def _payload(
-    submissions: Sequence[Submission], ordered: Sequence[PairResult], index: dict[int, int]
-) -> dict[str, Any]:
+def _payload(result: PlanResult, index: dict[int, int], computed: list[str]) -> dict[str, Any]:
     unit_index: dict[int, int] = {}
     entries = []
-    for submission in submissions:
+    for submission in result.submissions:
         file_index = {f.path: k for k, f in enumerate(submission.files)}
         units = []
         for k, unit in enumerate(submission.units):
@@ -257,15 +320,21 @@ def _payload(
                 {
                     "name": unit.name,
                     "file": file_index[unit.file],
-                    "size": unit.size,
+                    "sizes": {key: CRITERIA[key].size(unit) for key in computed},
                     "ranges": unit_ranges(unit),
                 }
             )
+        eligible = {
+            key: [unit_index[id(u)] for u in result.eligible_units(submission, key)]
+            for key in computed
+        }
         entries.append(
             {
                 "name": submission.name,
+                "origin": submission.origin,
                 "files": [{"path": f.path, "lines": split_lines(f.text)} for f in submission.files],
                 "units": units,
+                "eligible": eligible,
             }
         )
 
@@ -273,17 +342,38 @@ def _payload(
         {
             "a": index[id(pair.a)],
             "b": index[id(pair.b)],
-            "similarity": round(pair.comparison.similarity, 4),
-            "coverageA": round(pair.comparison.coverage_a, 4),
-            "coverageB": round(pair.comparison.coverage_b, 4),
-            "matches": [
-                [unit_index[id(m.a)], unit_index[id(m.b)], round(m.similarity, 4)]
-                for m in pair.comparison.matches
-            ],
+            "score": None if pair.score is None else round(pair.score, 4),
+            "flagged": pair.flagged,
+            "comparisons": {
+                key: {
+                    "similarity": round(comparison.similarity, 4),
+                    "coverageA": round(comparison.coverage_a, 4),
+                    "coverageB": round(comparison.coverage_b, 4),
+                    "matches": [
+                        [unit_index[id(m.a)], unit_index[id(m.b)], round(m.similarity, 4)]
+                        for m in comparison.matches
+                    ],
+                }
+                for key, comparison in pair.comparisons.items()
+            },
         }
-        for pair in ordered
+        for pair in result.pairs
     ]
-    return {"submissions": entries, "pairs": pairs}
+    criteria = [
+        {
+            "key": key,
+            "title": CRITERIA[key].title,
+            "unit": "nodos" if key == "control" else "sentencias",
+        }
+        for key in computed
+    ]
+    ranking = result.plan.ranking
+    return {
+        "criteria": criteria,
+        "ranking": ranking.criteria()[0] if ranking.by == WEIGHTED else ranking.by,
+        "submissions": entries,
+        "pairs": pairs,
+    }
 
 
 def unit_ranges(unit: Unit) -> list[list[int]]:
@@ -296,8 +386,9 @@ def unit_ranges(unit: Unit) -> list[list[int]]:
     tree = unit.tree
     if tree.label is not Label.START:
         return [[tree.start_line, tree.end_line]]
+    spans = list(_module_spans(tree)) + [(line, line) for line in unit.graph.lines]
     merged: list[list[int]] = []
-    for start, end in sorted(_module_spans(tree)):
+    for start, end in sorted(spans):
         if merged and start <= merged[-1][1] + 1:
             merged[-1][1] = max(merged[-1][1], end)
         else:
@@ -348,7 +439,6 @@ _PAGE = """<!DOCTYPE html>
 <header>
 <h1>Reporte de plagio</h1>
 <p class="meta">{meta}</p>
-<p class="umbral">{threshold}</p>
 <noscript><p class="aviso">El detalle de cada pareja necesita JavaScript; sin él solo se ven
 las tablas.</p></noscript>
 </header>

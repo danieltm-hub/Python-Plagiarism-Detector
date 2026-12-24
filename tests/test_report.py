@@ -3,10 +3,13 @@ import re
 from datetime import datetime
 from textwrap import dedent
 
-from plagio.analysis import PairResult, compare_all
-from plagio.builder import build_tree
+from conftest import tiny
+
+from plagio.builder import build_tree, build_tree_from, parse_source
+from plagio.dataflow import build_data_graphs
+from plagio.pipeline import run_plan
+from plagio.plan import Cutoff, Plan, Ranking, Stage, default_plan
 from plagio.report import render_report, split_lines, unit_ranges
-from plagio.similarity import Comparison
 from plagio.submissions import LoadError, SourceFile, Submission
 from plagio.units import MODULE_UNIT_NAME, extract_units
 
@@ -58,14 +61,14 @@ WHEN = datetime(2026, 12, 19, 10, 30)
 
 def submission(name: str, code: str, path: str = "main.py") -> Submission:
     text = dedent(code).lstrip("\n")
-    units = extract_units(build_tree(text), path)
+    parsed = parse_source(text)
+    units = extract_units(build_tree_from(parsed), path, 1, build_data_graphs(parsed))
     return Submission(name, (SourceFile(path, text),), tuple(units))
 
 
-def render(submissions, pairs=None, errors=(), **options) -> str:
-    if pairs is None:
-        pairs = compare_all(submissions)
-    return render_report(submissions, pairs, errors, generated_at=WHEN, **options)
+def render(submissions, plan=None, errors=(), **options) -> str:
+    result = run_plan(submissions, plan or default_plan())
+    return render_report(result, errors, generated_at=WHEN, **options)
 
 
 def embedded_data(html: str) -> dict:
@@ -74,14 +77,13 @@ def embedded_data(html: str) -> dict:
     return json.loads(match.group(1))
 
 
-def fake_pairs(submissions, similarities) -> list[PairResult]:
-    """Pairs in input order with the given similarity and no matches."""
-    pairs = [(a, b) for k, a in enumerate(submissions) for b in submissions[k + 1 :]]
-    assert len(pairs) == len(similarities)
-    return [
-        PairResult(a, b, Comparison(s, s, s, ()))
-        for (a, b), s in zip(pairs, similarities, strict=True)
-    ]
+def ten_pairs(scripted) -> list[Submission]:
+    """Five submissions whose pair a-b stands out with control."""
+    subs = [tiny(name) for name in "abcde"]
+    table = {(a.name, b.name): 0.3 for k, a in enumerate(subs) for b in subs[k + 1 :]}
+    table[("a", "b")] = 1.0
+    scripted(control=table)
+    return subs
 
 
 def test_document_is_self_contained() -> None:
@@ -98,7 +100,7 @@ def test_document_is_self_contained() -> None:
     assert "http" not in html
 
 
-def test_ranking_rows_sorted_by_similarity() -> None:
+def test_ranking_rows_sorted_by_score() -> None:
     subs = [submission("ana", ORIGINAL), submission("eva", UNRELATED), submission("bob", DISGUISED)]
 
     html = render(subs)
@@ -109,30 +111,44 @@ def test_ranking_rows_sorted_by_similarity() -> None:
         for p in data["pairs"]
     ]
     assert names[0] == ("ana", "bob")
-    similarities = [p["similarity"] for p in data["pairs"]]
-    assert similarities == sorted(similarities, reverse=True)
+    scores = [p["score"] for p in data["pairs"]]
+    assert scores == sorted(scores, reverse=True)
+    assert scores[0] == 1.0
     rows = re.findall(r'<tr data-pair="(\d+)"', html)
     assert rows == ["0", "1", "2"]
     assert (
-        '<td><a href="#pareja-0">ana</a></td><td>bob</td><td data-value="1.0000">100 %</td>' in html
+        '<td><a href="#pareja-0">ana</a></td><td>bob</td><td data-value="1.0000">100\u00a0%</td>'
+        '<td data-value="1.0000">100\u00a0%</td><td data-value="0">0/1</td>' in html
     )
+    # With 3 pairs nobody can pass mean + 2σ, so nothing is highlighted.
+    assert "Con 3 parejas ninguna puede superar media + 2σ" in html
 
 
 def test_embedded_matches_point_at_the_units() -> None:
     subs = [submission("ana", ORIGINAL), submission("bob", DISGUISED)]
 
-    data = embedded_data(render(subs))
+    every = Plan((Stage("datos-wl"), Stage("datos-ged"), Stage("control")), Ranking("control"))
+    data = embedded_data(render(subs, every))
 
     (pair,) = data["pairs"]
     ana, bob = data["submissions"]
-    matched = {(ana["units"][a]["name"], bob["units"][b]["name"]) for a, b, _ in pair["matches"]}
-    assert matched == {("area", "compute"), ("find", "search")}
+    assert [c["key"] for c in data["criteria"]] == ["datos-wl", "datos-ged", "control"]
+    assert data["ranking"] == "control"
+    for key in ("control", "datos-wl", "datos-ged"):
+        matches = pair["comparisons"][key]["matches"]
+        matched = {(ana["units"][a]["name"], bob["units"][b]["name"]) for a, b, _ in matches}
+        assert matched == {("area", "compute"), ("find", "search")}, key
     assert ana["files"] == [
         {"path": "main.py", "lines": dedent(ORIGINAL).lstrip("\n").splitlines()}
     ]
     area = next(unit for unit in ana["units"] if unit["name"] == "area")
     assert area["ranges"] == [[1, 8]]
     assert area["file"] == 0
+    assert area["sizes"] == {"datos-wl": 7, "datos-ged": 7, "control": 5}
+    # The module unit has no structures nor statements: too small everywhere.
+    assert ana["units"][0]["name"] == MODULE_UNIT_NAME
+    assert 0 not in ana["eligible"]["control"]
+    assert ana["eligible"]["datos-wl"] == [1, 2]
 
 
 def test_code_and_names_are_escaped() -> None:
@@ -153,38 +169,84 @@ def test_code_and_names_are_escaped() -> None:
     )
 
 
-def test_outlier_pairs_are_highlighted() -> None:
-    subs = [submission(name, ORIGINAL) for name in "abcde"]
-    pairs = fake_pairs(subs, [1.0] + [0.3] * 9)
-
-    html = render(subs, pairs)
+def test_pairs_that_pass_every_stage_are_highlighted(scripted) -> None:
+    html = render(ten_pairs(scripted))
 
     assert html.count('class="sospechosa"') == 1
     assert '<tr data-pair="0" class="sospechosa">' in html
-    assert "37 % + 2 × 21 % = <strong>79 %</strong>. 1 pareja lo supera." in html
-    # Coverages are fake copies of the similarity, so the same cells stand out.
-    # Ranking: similarity and both coverages; summary: similarity and own coverage of a and b.
-    assert html.count('<td data-value="1.0000" class="alta">') == 3 + 4
+    assert (
+        "Etapa 1: <strong>Flujo de control</strong>, similitud, &gt; media + 2σ "
+        "(37\u00a0% + 2 × 21\u00a0% = 79\u00a0%): 10 → <strong>1</strong> parejas."
+    ) in html
+    assert (
+        "Se resaltan las parejas que superan todas las etapas: <strong>1 pareja</strong>." in html
+    )
+    # Ranking: score and control; summary: score for a and b.
+    assert html.count('<td data-value="1.0000" class="alta">') == 1 + 2
 
 
-def test_threshold_warns_when_nothing_can_exceed_it() -> None:
-    subs = [submission(name, ORIGINAL) for name in "abc"]
+def test_relative_cutoff_warns_when_nothing_can_pass_it(scripted) -> None:
+    subs = [tiny(name) for name in "abc"]
+    scripted(control={("a", "b"): 1.0, ("a", "c"): 0.1, ("b", "c"): 0.1})
 
-    html = render(subs, fake_pairs(subs, [1.0, 0.1, 0.1]))
+    html = render(subs)
 
     assert 'class="sospechosa"' not in html
     assert (
-        "Con 3 parejas ninguna puede superarlo; hacen falta al menos 6 parejas (4 entregas)."
-        in html
+        "Con 3 parejas ninguna puede superar media + 2σ; hacen falta al menos 6 parejas "
+        "(4 entregas)." in html
     )
 
 
-def test_sigmas_appear_in_the_explanation() -> None:
-    subs = [submission(name, ORIGINAL) for name in "abcde"]
+def test_cascade_shows_every_stage_and_pairs_left_behind(scripted) -> None:
+    subs = [tiny(name) for name in "abc"]
+    scripted(
+        **{"datos-wl": {("a", "b"): 0.9, ("a", "c"): 0.6, ("b", "c"): 0.1}},
+        control={("a", "b"): 0.4, ("a", "c"): 0.8},
+    )
+    plan = Plan(
+        (
+            Stage("datos-wl", cutoff=Cutoff("absoluto", 0.5)),
+            Stage("control", "cobertura", Cutoff("mejores", 1)),
+        ),
+        Ranking("ponderado", weights={"control": 3, "datos-wl": 1}),
+    )
 
-    html = render(subs, fake_pairs(subs, [1.0] + [0.3] * 9), sigmas=1.5)
+    html = render(subs, plan)
 
-    assert "la media más 1.5 desviaciones típicas" in html
+    assert "≥ 50\u00a0%: 3 → <strong>2</strong> parejas." in html
+    assert "Etapa 2: <strong>Flujo de control</strong>, cobertura (la mayor de las dos), " in html
+    assert "las 1 mejores (la última, 80\u00a0%): 2 → <strong>1</strong> parejas." in html
+    assert (
+        "Orden final: media ponderada de la similitud: Flujo de control 75\u00a0%, "
+        "Datos (Weisfeiler–Lehman) 25\u00a0%." in html
+    )
+    headers = re.findall(r'<th data-type="num"[^>]*>([^<]+)</th>', html)
+    assert headers[:5] == [
+        "#",
+        "Puntuación",
+        "Datos (Weisfeiler–Lehman)",
+        "Flujo de control",
+        "Etapas",
+    ]
+    # b-c fell at the first stage: no control comparison, no score.
+    row = re.search(r'<tr data-pair="2">(.*?)</tr>', html).group(1)
+    assert row.endswith(
+        '<td data-value="-1">—</td><td data-value="0.1000">10\u00a0%</td>'
+        '<td data-value="-1">—</td><td data-value="0">0/2</td>'
+    )
+    data = embedded_data(html)
+    assert set(data["pairs"][2]["comparisons"]) == {"datos-wl"}
+    assert data["pairs"][2]["score"] is None
+
+
+def test_without_cutoffs_nothing_is_highlighted(scripted) -> None:
+    subs = ten_pairs(scripted)
+
+    html = render(subs, Plan((Stage("control"),), Ranking("control")))
+
+    assert 'class="sospechosa"' not in html
+    assert "Ninguna etapa filtra, así que no se resalta ninguna pareja." in html
 
 
 def test_summary_links_each_submission_to_its_closest_pair() -> None:
@@ -199,6 +261,22 @@ def test_summary_links_each_submission_to_its_closest_pair() -> None:
     assert f'<tr><td>bob</td>{counts}<td><a href="#pareja-0">ana</a>' in summary
     counts = '<td data-value="1">1</td><td data-value="1">1</td>'
     assert f'<tr><td>eva</td>{counts}<td><a href="#pareja-1">' in summary
+    assert '<th data-type="text">Origen</th>' not in summary
+
+
+def test_origin_of_extracted_submissions() -> None:
+    ana = submission("ana", ORIGINAL)
+    ana = Submission(ana.name, ana.files, ana.units, "https://github.com/ana/t3", "0123456789")
+    subs = [ana, submission("bob", DISGUISED)]
+
+    html = render(subs, source="tarea", source_kind="Extracción")
+
+    assert "Extracción <code>tarea</code>" in html
+    assert (
+        '<td><a href="https://github.com/ana/t3" rel="noreferrer">https://github.com/ana/t3</a>'
+        " <code>0123456</code></td>" in html
+    )
+    assert embedded_data(html)["submissions"][0]["origin"] == "https://github.com/ana/t3"
 
 
 def test_errors_section_only_when_there_are_errors() -> None:
@@ -215,6 +293,7 @@ def test_single_submission_has_no_pairs() -> None:
     html = render([submission("ana", ORIGINAL)])
 
     assert "No hay parejas que comparar." in html
+    assert 'id="parejas"' not in html
     assert "1 entrega · 0 parejas" in html
     assert embedded_data(html)["pairs"] == []
     assert '<td><a href="#' not in html

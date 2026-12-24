@@ -1,0 +1,29 @@
+# Publica la página de web/ en la raíz de la rama gh-pages (D14), sin tocar
+# los reportes ya publicados.
+name: Página
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - ".github/scripts/publicar-sitio.sh"
+      - ".github/workflows/pagina.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # Push a la rama gh-pages.
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: codigo
+
+      - name: Publicar la página
+        run: bash codigo/.github/scripts/publicar-sitio.sh codigo

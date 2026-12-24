@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    name: Pruebas (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.15"]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Estilo
+        run: |
+          uv run --frozen ruff check
+          uv run --frozen ruff format --check
+
+      - name: Pruebas
+        run: uv run --frozen pytest -q
+
+  extremo-a-extremo:
+    name: Extraer, comparar y publicar
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v7
+
+      # Este mismo repositorio, clonado dos veces, hace de dos entregas.
+      - name: Extraer
+        run: |
+          printf 'uno %s\ndos %s\n' \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            > "$RUNNER_TEMP/repositorios.txt"
+          uv run --frozen plagio-extraer --repos "$RUNNER_TEMP/repositorios.txt" \
+            --nombre prueba --resumen "$RUNNER_TEMP/extraccion.md" -o "$RUNNER_TEMP/extraccion.json"
+
+      # Con una sola pareja ningún corte relativo se puede superar: cortes absolutos.
+      - name: Comparar
+        run: |
+          cat > "$RUNNER_TEMP/plan.json" <<'FIN'
+          {
+            "etapas": [
+              {"criterio": "datos-wl", "corte": {"tipo": "absoluto", "valor": 0.9}},
+              {"criterio": "datos-ged", "corte": {"tipo": "absoluto", "valor": 0.9}},
+              {"criterio": "control", "corte": {"tipo": "absoluto", "valor": 0.9}}
+            ],
+            "orden": {"por": "ponderado", "pesos": {"control": 1, "datos-ged": 1}}
+          }
+          FIN
+          uv run --frozen plagio-comparar "$RUNNER_TEMP/extraccion.json" \
+            --criterios "$RUNNER_TEMP/plan.json" --procesos 0 \
+            -o "$RUNNER_TEMP/reporte.html" \
+            --resumen "$RUNNER_TEMP/resumen.md" --metadatos "$RUNNER_TEMP/metadatos.json"
+          cat "$RUNNER_TEMP/resumen.md" >> "$GITHUB_STEP_SUMMARY"
+          # Dos copias idénticas: la pareja supera todas las etapas.
+          grep -q '"resaltadas": 1' "$RUNNER_TEMP/metadatos.json"
+
+      - name: Publicar en una carpeta
+        run: |
+          uv run --frozen plagio-publicar "$RUNNER_TEMP/reporte.html" "$RUNNER_TEMP/sitio" \
+            --id 1 --metadatos "$RUNNER_TEMP/metadatos.json"
+          test -f "$RUNNER_TEMP/sitio/reportes/1/index.html"
+          test -f "$RUNNER_TEMP/sitio/reportes/indice.json"

@@ -163,17 +163,28 @@ class StructureTreeBuilder(cst.CSTVisitor):
         return child
 
 
-def build_tree(source: str | bytes) -> Node:
-    """Return the structural tree of a Python module.
+def parse_source(source: str | bytes) -> MetadataWrapper:
+    """Parse a module once, so that several analyses can share its metadata.
 
     ``bytes`` are decoded as Python does (encoding cookie or BOM, else UTF-8).
     Raises ``libcst.ParserSyntaxError`` if the code cannot be parsed.
     """
-    wrapper = MetadataWrapper(cst.parse_module(source))
+    # A module fresh from the parser has no shared nodes, so the deep copy
+    # that MetadataWrapper makes by default (8 % of the extraction) is skipped.
+    return MetadataWrapper(cst.parse_module(source), unsafe_skip_copy=True)
+
+
+def build_tree_from(wrapper: MetadataWrapper) -> Node:
+    """Return the structural tree of an already parsed module."""
     builder = StructureTreeBuilder()
     wrapper.visit(builder)
     assert builder.root is not None
     return builder.root
+
+
+def build_tree(source: str | bytes) -> Node:
+    """Return the structural tree of a Python module (see ``parse_source``)."""
+    return build_tree_from(parse_source(source))
 
 
 def main(argv: list[str] | None = None) -> int:

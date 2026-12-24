@@ -70,7 +70,9 @@ def test_ignored_files_and_folders(tmp_path: Path) -> None:
     write(tmp_path / ".git" / "hook.py", FIND)
     write(tmp_path / "__pycache__" / "x.py", FIND)
     write(tmp_path / "venv" / "x.py", FIND)
-    for ignored in [".hidden", "__pycache__", "venv", ".venv", "env"]:
+    ignored_dirs = [".hidden", "__pycache__", "venv", ".venv", "env"]
+    ignored_dirs += ["site-packages", "dist-packages", "node_modules"]
+    for ignored in ignored_dirs:
         write(tmp_path / "eva" / ignored / "x.py", FIND)
     write(tmp_path / "eva" / "sub" / ".oculto.py", FIND)
     write(tmp_path / "eva" / "README.md", "# no")
@@ -82,6 +84,49 @@ def test_ignored_files_and_folders(tmp_path: Path) -> None:
     assert result.errors == ()
     assert [s.name for s in result.submissions] == ["eva"]
     assert [f.path for f in result.submissions[0].files] == ["main.py"]
+
+
+def test_python_installations_are_skipped_whatever_their_name(tmp_path: Path) -> None:
+    # As a Godot project with Python bundled for each platform leaves them.
+    bundled = tmp_path / "eva" / "addons" / "pythonscript"
+    write(bundled / "windows-64" / "python.exe", "")
+    for folder in ["Lib", "Scripts", "tcl/tix8.4.3/pref", "DLLs"]:
+        write(bundled / "windows-64" / folder / "x.py", FIND)
+    write(bundled / "x11-64" / "bin" / "python3.8", "")
+    for folder in ["lib/python3.8", "include/python3.8", "bin"]:
+        write(bundled / "x11-64" / folder / "x.py", FIND)
+    # A virtual environment with any name, created by venv on Windows.
+    write(tmp_path / "eva" / "mi_entorno" / "pyvenv.cfg", "home = C:\\Python313")
+    write(tmp_path / "eva" / "mi_entorno" / "Scripts" / "activate_this.py", FIND)
+    write(tmp_path / "eva" / "python_logic" / "main.py", AREA)
+
+    result = load_submissions(tmp_path)
+
+    assert result.errors == ()
+    assert [f.path for f in result.submissions[0].files] == ["python_logic/main.py"]
+
+
+def test_environment_in_the_root_keeps_the_code_beside_it(tmp_path: Path) -> None:
+    write(tmp_path / "eva" / "pyvenv.cfg", "home = /usr/bin")
+    write(tmp_path / "eva" / "bin" / "python", "")
+    write(tmp_path / "eva" / "bin" / "activate_this.py", FIND)
+    write(tmp_path / "eva" / "lib" / "python3.13" / "site-packages" / "x.py", FIND)
+    write(tmp_path / "eva" / "main.py", AREA)
+    write(tmp_path / "eva" / "modelos" / "evento.py", FIND)
+
+    files = load_submissions(tmp_path).submissions[0].files
+
+    assert [f.path for f in files] == ["main.py", "modelos/evento.py"]
+
+
+def test_lib_and_bin_of_a_project_without_python_inside_are_read(tmp_path: Path) -> None:
+    write(tmp_path / "eva" / "bin" / "iniciar.py", AREA)
+    write(tmp_path / "eva" / "lib" / "util.py", FIND)
+    write(tmp_path / "eva" / "scripts" / "python_tools.py", FIND)
+
+    files = load_submissions(tmp_path).submissions[0].files
+
+    assert [f.path for f in files] == ["bin/iniciar.py", "lib/util.py", "scripts/python_tools.py"]
 
 
 def test_folder_without_python_files_is_reported(tmp_path: Path) -> None:
@@ -190,6 +235,8 @@ def test_encodings(tmp_path: Path) -> None:
         (b"x = 1\ny = 2\ns = '\xff'\n", "no se puede decodificar como utf-8"),
         (b"# -*- coding: nope -*-\nx = 1\n", "no se puede leer como código Python"),
         (b"x = 1\x00\n", "no se puede leer como código Python"),
+        # Past the lines that ``tokenize.detect_encoding`` inspects.
+        (b"x = 1\ny = 2\nz = 3\x00\n", "no se puede leer como código Python"),
     ],
 )
 def test_unreadable_files_are_reported(tmp_path: Path, content: bytes, message: str) -> None:
@@ -202,6 +249,26 @@ def test_unreadable_files_are_reported(tmp_path: Path, content: bytes, message: 
     (error,) = result.errors
     assert error.file == "raro.py"
     assert error.message.startswith(message)
+
+
+def test_loading_in_processes_gives_the_same_result(tmp_path: Path) -> None:
+    write(tmp_path / "ana" / "main.py", FIND)
+    write(tmp_path / "ana" / "roto.py", "def f(:\n")
+    write(tmp_path / "bob.py", AREA)
+    write(tmp_path / "eva" / "a.py", AREA)
+    write(tmp_path / "eva" / "b" / "c.py", FIND)
+    write(tmp_path / "vacia" / "notas.txt", "nada")
+
+    def summary(result):
+        return (
+            [
+                (s.name, s.files, [(u.name, u.file, u.tree.to_sexpr(), u.graph) for u in s.units])
+                for s in result.submissions
+            ],
+            result.errors,
+        )
+
+    assert summary(load_submissions(tmp_path, workers=2)) == summary(load_submissions(tmp_path))
 
 
 def test_input_must_be_a_folder(tmp_path: Path) -> None:

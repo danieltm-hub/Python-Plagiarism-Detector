@@ -1,0 +1,62 @@
+# Paso 1 (D10): clona los repositorios de las entregas y guarda, por cada
+# unidad, su árbol de control y su grafo de datos en extraccion.json, que queda
+# como artefacto del run para compararlo después con comparar.yml.
+name: Extraer
+
+# La página busca su run por el identificador de solicitud entre corchetes.
+run-name: "Extraer ${{ inputs.nombre }} [${{ inputs.solicitud || 'manual' }}]"
+
+on:
+  workflow_dispatch:
+    inputs:
+      nombre:
+        description: Nombre de la extracción (por ejemplo, la tarea)
+        required: true
+        type: string
+      repositorios:
+        description: "Una entrega por línea (o separadas por ';'): 'URL' o 'nombre URL'"
+        required: true
+        type: string
+      solicitud:
+        description: Identificador de la solicitud (lo pone la página; puede quedar vacío)
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  extraer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v7
+
+      # Las entradas llegan por variables de entorno y archivos, nunca
+      # interpoladas en el script, para que no se puedan inyectar comandos.
+      - name: Clonar y extraer
+        env:
+          REPOSITORIOS: ${{ inputs.repositorios }}
+          NOMBRE: ${{ inputs.nombre }}
+          # Opcional: un token con lectura de contenidos para repos privados.
+          PLAGIO_TOKEN: ${{ secrets.PLAGIO_TOKEN }}
+        run: |
+          printf '%s\n' "$REPOSITORIOS" > "$RUNNER_TEMP/repositorios.txt"
+          uv run --frozen plagio-extraer --procesos 0 \
+            --repos "$RUNNER_TEMP/repositorios.txt" \
+            --nombre "$NOMBRE" \
+            --resumen resumen.md \
+            -o extraccion.json
+          cat resumen.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: extraccion
+          path: extraccion.json
+          retention-days: 30
+          if-no-files-found: error

@@ -223,6 +223,25 @@ subcarpetas por alumno.
   analizados con la ruta relativa a la entrega (`lib/busqueda.py`), que es la
   que aparece en las unidades.
 
+### Ajuste con entregas reales (2026-12-23)
+
+Al probar con proyectos reales apareció un proyecto de Godot que trae un
+Python completo para cada plataforma (`addons/pythonscript/windows-64`,
+`x11-64`…): 34 de sus 50 archivos `.py` eran de esa instalación (biblioteca
+estándar, `site-packages`, lanzadores de pip) y 2 ni siquiera parseaban. Dos
+alumnos con el mismo complemento parecerían copiarse.
+
+- **También se ignoran** `site-packages`, `dist-packages` y `node_modules`
+  (este puede traer `.py` de herramientas de Node), en cualquier lugar.
+- **Instalaciones y entornos con cualquier nombre:** una carpeta con
+  `pyvenv.cfg`, con `python.exe` o con `bin/python3` es una instalación. De
+  ella se ignoran sus carpetas de instalación (`Lib`, `Scripts`, `bin`,
+  `include`, `DLLs`, `tcl`…), sin distinguir mayúsculas, pero no los `.py`
+  que estén a su lado: a veces el entorno se crea en la raíz del proyecto.
+- Una carpeta `lib` o `bin` sin intérprete se lee como siempre.
+- En ese proyecto quedan sus 16 archivos y 0 errores; en otros 15 proyectos
+  reales de la misma tarea la carga no cambia.
+
 ## D6 — Implementación de los algoritmos
 
 **Decisión:** implementación propia de la distancia de edición entre árboles
@@ -371,3 +390,186 @@ Valores por defecto adoptados sin consulta:
 - Si el archivo de salida ya existe, se sobrescribe.
 - Las opciones no admiten abreviaturas (`--desv` no vale), para que añadir
   opciones más adelante no rompa scripts.
+
+**Ampliación con la versión para Actions (D10, D13):**
+- `plagio` acepta `--criterios PLAN` (un archivo JSON o el nombre de un preset)
+  y `--procesos N` (0: uno por núcleo), que reparte la carga de las entregas y
+  las comparaciones. `--desviaciones` solo vale sin
+  `--criterios`, porque el plan ya lleva sus cortes; `--tamano-minimo`
+  sustituye el del plan. La consola resume cada etapa (umbral y parejas que
+  pasan) y cuántas parejas superan todas.
+- Los pasos de los workflows son comandos propios, con las mismas reglas
+  (español, errores con código 2):
+  - `plagio-extraer (--repos LISTA | --carpeta RUTA) -o JSON [--nombre N]
+    [--resumen MD] [--procesos N]`. Termina con código 1 si no se pudo cargar
+    ninguna entrega. El progreso de cada repositorio se muestra al terminarlo,
+    en el orden en que terminan.
+  - `plagio-comparar EXTRACCION -o HTML [--criterios PLAN] [--procesos N]
+    [--resumen MD] [--metadatos JSON] [--enlace URL]`.
+  - `plagio-publicar REPORTE SITIO --id ID [--metadatos JSON] [--extra
+    CLAVE=VALOR]...`.
+- La carga ya no descarta unidades pequeñas: el tamaño mínimo se aplica al
+  comparar, con la medida de cada criterio (D13).
+
+## D10 — Versión para GitHub Actions con página web
+
+**Decisión:** los cálculos corren en GitHub Actions y una página estática los
+lanza:
+
+1. **Extraer** (`extraer.yml`): recibe los links de los repositorios, los clona
+   y guarda por cada unidad su árbol de control (D3) y su grafo de datos (D11)
+   en un JSON, que queda como artefacto del run.
+2. **Comparar** (`comparar.yml`): toma una extracción ya hecha (por el id de
+   su run) y un JSON de criterios (D13), genera el reporte y lo publica (D14).
+   Separar los pasos permite probar varias combinaciones de criterios sin
+   volver a clonar.
+3. **Página** (`web/`): formulario para los links y constructor de criterios.
+   Lanza los workflows con la API REST (`workflow_dispatch`) usando un token
+   de grano fino del usuario (permiso *Actions* de lectura y escritura sobre
+   el repositorio), que solo vive en el navegador y solo se envía a
+   `api.github.com`. Sigue el estado de los runs y lista los reportes.
+
+*Descartadas:* una página que abre issues prellenados (sin token, pero rígida
+para repetir comparaciones) y usar solo el formulario *Run workflow* de la
+pestaña Actions.
+
+**Consecuencias:**
+- Un `workflow_dispatch` solo se puede lanzar si el workflow existe en la
+  rama por defecto: el flujo completo se prueba después de fusionar.
+- La API no devuelve el id del run lanzado; la página manda un identificador
+  de solicitud que el workflow pone en su `run-name`, y lo busca ahí.
+- Los repositorios privados de los alumnos se pueden clonar si el repositorio
+  de ejecución tiene el secreto `PLAGIO_TOKEN`; si no, solo los públicos.
+- Las entradas de los formularios nunca se interpolan en comandos de shell:
+  pasan por variables de entorno y archivos, para evitar inyecciones.
+- Los repositorios se clonan de 8 en 8, porque cada clonado espera sobre todo a
+  la red (1,7 s de media en las pruebas), y se analizan en un proceso por
+  núcleo. La extracción guarda las entregas en el orden de la lista, termine
+  cada una cuando termine.
+
+## D11 — Grafo de datos
+
+**Decisión:** por cada unidad (D4), un grafo dirigido de dependencias de datos:
+- **Nodos:** las sentencias que leen o escriben datos, etiquetadas por su
+  tipo (`ASSIGN`, `AUG_ASSIGN`, `CALL`, `EXPR`, `RETURN`, `RAISE`, `DEL`,
+  `ASSERT`, `PARAM`, `IF`, `WHILE`, `FOR`, `WITH`, `EXCEPT`, `MATCH`,
+  `CASE`, `DEF`, `CLASS`), nunca por los nombres de las variables. Las
+  cabeceras de las sentencias compuestas (la condición de un `if`, el
+  objetivo e iterable de un `for`...) son un nodo; su cuerpo, otros.
+- **Aristas:** de la sentencia que define un nombre a cada sentencia que lo
+  usa, según el `ScopeProvider` de LibCST (previsto en D2). LibCST enlaza cada
+  uso con las definiciones del mismo nombre que lo preceden en el código, o
+  con todas si el uso está en una función anidada; un `x += 1` cuenta además
+  como uso de las otras definiciones de `x`.
+- **Fuera del grafo:** importaciones, docstrings, `pass`, `...`, `global` y
+  `nonlocal` (no aportan lógica propia), los bucles sobre sí misma y las
+  aristas entre unidades distintas.
+
+**Consecuencias:** el grafo no es sensible al flujo (no calcula definiciones
+alcanzables sobre un grafo de control), y los atributos (`self.x`) no se
+siguen como variables. Ambas cosas quedan como mejora posible.
+
+## D12 — Distancias del grafo de datos
+
+**Decisión:** dos criterios, que se eligen en la cascada (D13):
+- **`datos-wl`, Weisfeiler–Lehman** (Shervashidze et al., 2011): cada nodo se
+  re-etiqueta 2 veces con su etiqueta y las de sus vecinos de entrada y de
+  salida (con un hash estable, BLAKE2), y se compara el multiconjunto de
+  etiquetas: `Σ min / Σ max`. Lineal en el tamaño del grafo: buen primer
+  filtro.
+- **`datos-ged`, edición aproximada** (Riesen y Bunke, 2009): se asignan los
+  nodos con el algoritmo húngaro sobre costes que incluyen la diferencia de
+  grado de entrada y de salida, y se cuenta el coste real de esa asignación
+  (nodos y aristas), que es una cota superior de la distancia de edición.
+  Similitud `max(0, 1 − d / max(|V|+|E|))`. O(n²·m) por par de unidades de
+  n ≤ m sentencias.
+
+*Descartadas:* solo una de las dos.
+
+**Revisión de rendimiento** (la distancia de edición era el 85 % del coste de
+una comparación con los dos criterios de datos):
+- **Matriz reducida** (Serratosa, 2014): la matriz de asignación es de n × m en
+  lugar de (n+m)². Con nuestros costes, sustituir un nodo nunca cuesta más que
+  borrarlo e insertar otro, así que una asignación óptima sustituye tantos
+  nodos como tiene el grafo menor; basta cobrar cada sustitución menos la
+  inserción (o el borrado) que ahorra. Es de 8 a 15 veces más rápida.
+  - El coste óptimo es el mismo: comprobado en 3000 de 3000 pares de grafos
+    reales y, en las pruebas, contra fuerza bruta.
+  - Cuando hay empates puede elegir otra asignación óptima, y la distancia
+    cambia en un 32 % de los pares de unidades, en promedio a mejor: exacta en
+    el 58 % de los pares aleatorios de las pruebas, frente al 54 %.
+  - En una clase de 33 entregas, la similitud de las parejas se movió un 0,7 %
+    de media (3,7 % como máximo) y se resaltaron las mismas.
+- Dos grafos idénticos están a distancia 0 sin calcular la asignación (con
+  nodos intercambiables, la asignación sola podría cruzarlos).
+- Cada proceso guarda las distancias por forma del grafo (etiquetas y
+  aristas), hasta 65 536: en una clase, más de la mitad de las comparaciones
+  se repiten, sobre todo entre funciones cortas. Ahorra un 26 % más.
+- Weisfeiler–Lehman calcula `Σ max` como `Σ a + Σ b − Σ min`, con los totales
+  guardados en cada grafo: 6 veces más rápido y el mismo resultado.
+
+## D13 — Combinación de criterios
+
+**Decisión:** una comparación sigue un plan en JSON:
+- **Etapas en cascada:** cada etapa calcula un criterio (`control`,
+  `datos-wl` o `datos-ged`) para las parejas que siguen vivas y las filtra
+  por una métrica (`similitud`, o `cobertura`, la mayor de las dos) con un
+  corte: `ninguno`, `absoluto` (≥ valor), `relativo` (> media + K·σ de esa
+  etapa, D7) o `mejores` (las N primeras).
+- **Orden final:** por la métrica de un criterio, o `ponderado`: media
+  ponderada de la similitud de varios criterios, que se calculan para las
+  parejas que superan todas las etapas.
+- **Tamaño mínimo:** se aplica al comparar, con la medida de cada criterio
+  (nodos del árbol de control o sentencias del grafo de datos), así que la
+  extracción guarda todas las unidades.
+- Se resaltan las parejas que superan todas las etapas con corte. El plan por
+  defecto (una etapa `control` con corte relativo de 2σ) reproduce el
+  comportamiento de D7.
+- La página ofrece presets y un modo personalizado. Los presets son:
+  - `control`: una etapa `control` con corte relativo de 2σ, el plan por defecto.
+  - `datos-control`: `datos-wl` por encima de su media, luego `control` ≥ 70 %.
+  - `datos`: `datos-wl` por encima de su media, luego `datos-ged` ≥ 70 %.
+  - `completo`: `datos-wl` por encima de su media, `datos-ged` ≥ 60 %,
+    `control` ≥ 60 %, y orden por la media de `control` y `datos-ged`.
+
+*Descartadas:* solo cascada; solo media ponderada.
+
+**Consecuencias:**
+- Sobre D7: ya no se resaltan por separado las celdas de cobertura; para buscar
+  copias parciales se usa la métrica `cobertura`.
+- El corte relativo de una etapa se calcula sobre las parejas que llegan a
+  ella. En la primera son todas; en las siguientes son pocas y de puntuación
+  alta, y media + 2σ puede ser inalcanzable (con 3 parejas, por ejemplo). Por
+  eso los presets usan el corte relativo solo en la primera etapa y cortes
+  absolutos después, y el reporte avisa cuando un corte relativo no se puede
+  superar.
+- Las escalas de los criterios difieren: con Weisfeiler–Lehman el código no
+  relacionado ronda el 10 % y una copia con nombres cambiados el 75 %, mientras
+  que con `control` y `datos-ged` rondan el 30 % y el 95 %. Un mismo corte
+  absoluto no significa lo mismo en todos.
+
+## D14 — Publicación de los reportes
+
+**Decisión:** cada comparación publica su reporte en GitHub Pages, en la rama
+`gh-pages`: `reportes/<id del run>/index.html`, más un índice
+`reportes/indice.json` que la página lee sin token. La página misma también se
+publica en esa rama (workflow `pagina.yml`). El reporte queda además como
+artefacto del run.
+
+*Descartadas:* una rama de resultados leída con el token; solo artefactos.
+
+**Consecuencias:**
+- **Los reportes son públicos** si el sitio lo es (Pages privado solo existe en
+  GitHub Enterprise): cualquiera con el enlace ve el código y el ranking.
+- Hay que activar Pages una vez a mano: *Settings → Pages → Deploy from a
+  branch → `gh-pages` / root*.
+- Dos runs pueden publicar a la vez. Al implementarlo se descartó serializarlos
+  con `concurrency`: GitHub deja un solo run pendiente por grupo y cancela los
+  demás, así que con tres comparaciones seguidas se perdería una. En su lugar,
+  `.github/scripts/publicar-sitio.sh` hace push y, si otro run publicó antes,
+  vuelve a partir de la rama remota, regenera el índice y lo reintenta (hasta 5
+  veces).
+- Cada publicación copia también `web/` a la raíz del sitio, así que la
+  página siempre corresponde al código con que se generó el último reporte; el
+  workflow `pagina.yml` la actualiza cuando cambia `web/` en la rama por
+  defecto.

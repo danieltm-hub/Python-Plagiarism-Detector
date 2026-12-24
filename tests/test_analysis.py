@@ -1,40 +1,6 @@
-from textwrap import dedent
-
 import pytest
 
-from plagio.analysis import compare_all, relative_threshold
-from plagio.builder import build_tree
-from plagio.submissions import SourceFile, Submission
-from plagio.units import extract_units
-
-LOOP = """
-    def f(xs):
-        for x in xs:
-            if x:
-                return x
-"""
-
-
-def submission(name: str, code: str) -> Submission:
-    text = dedent(code)
-    units = extract_units(build_tree(text), "main.py")
-    return Submission(name, (SourceFile("main.py", text),), tuple(units))
-
-
-def test_compare_all_pairs_in_input_order() -> None:
-    subs = [submission(name, LOOP) for name in "abc"]
-    calls = []
-
-    results = compare_all(subs, lambda done, total: calls.append((done, total)))
-
-    assert [(r.a.name, r.b.name) for r in results] == [("a", "b"), ("a", "c"), ("b", "c")]
-    assert all(r.comparison.similarity == 1.0 for r in results)
-    assert calls == [(1, 3), (2, 3), (3, 3)]
-
-
-def test_compare_all_with_fewer_than_two_submissions() -> None:
-    assert compare_all([]) == []
-    assert compare_all([submission("a", LOOP)]) == []
+from plagio.analysis import relative_threshold
 
 
 def test_outlier_exceeds_the_threshold() -> None:

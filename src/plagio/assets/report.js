@@ -85,27 +85,59 @@
   function renderPair(pair) {
     const a = data.submissions[pair.a];
     const b = data.submissions[pair.b];
+    const available = data.criteria.filter((c) => c.key in pair.comparisons);
     const content = [
       el("a", { href: "#" }, "← Volver al ranking"),
       el("h2", {}, `${a.name}  ↔  ${b.name}`),
+    ];
+    if (pair.score !== null) {
+      content.push(el("p", { className: "meta" }, `Puntuación ${percent(pair.score)}`));
+    }
+    const body = el("div", {});
+    if (available.length === 0) {
+      body.append(el("p", {}, "Esta pareja no llegó a compararse con ningún criterio."));
+    } else {
+      const initial = available.find((c) => c.key === data.ranking) ?? available[0];
+      const tabs = el("div", { className: "pestanas", role: "tablist" });
+      for (const criterion of available) {
+        const tab = el("button", { type: "button", role: "tab" }, criterion.title);
+        tab.addEventListener("click", () => select(criterion, tab));
+        tabs.append(tab);
+        if (criterion === initial) select(criterion, tab);
+      }
+      content.push(tabs);
+      function select(criterion, tab) {
+        for (const other of tabs.children) other.setAttribute("aria-selected", "false");
+        tab.setAttribute("aria-selected", "true");
+        body.replaceChildren(...criterionView(pair, criterion, a, b));
+      }
+    }
+    content.push(body);
+    detail.replaceChildren(...content);
+  }
+
+  function criterionView(pair, criterion, a, b) {
+    const comparison = pair.comparisons[criterion.key];
+    const view = [
       el(
         "p",
         { className: "meta" },
-        `Similitud ${percent(pair.similarity)} · cobertura de ${a.name}: ` +
-          `${percent(pair.coverageA)} · cobertura de ${b.name}: ${percent(pair.coverageB)}`,
+        `Similitud ${percent(comparison.similarity)} · cobertura de ${a.name}: ` +
+          `${percent(comparison.coverageA)} · cobertura de ${b.name}: ` +
+          `${percent(comparison.coverageB)}`,
       ),
     ];
-    if (pair.matches.length === 0) {
-      content.push(el("p", {}, "No hay unidades emparejadas."));
+    if (comparison.matches.length === 0) {
+      view.push(el("p", {}, "No hay unidades emparejadas."));
     }
-    for (const [unitA, unitB, similarity] of pair.matches) {
-      content.push(matchView(a, a.units[unitA], b, b.units[unitB], similarity));
+    for (const [unitA, unitB, similarity] of comparison.matches) {
+      view.push(matchView(a, a.units[unitA], b, b.units[unitB], similarity));
     }
-    content.push(
-      ...unmatchedView(a, b, new Set(pair.matches.map((m) => m[0]))),
-      ...unmatchedView(b, a, new Set(pair.matches.map((m) => m[1]))),
+    view.push(
+      ...unmatchedView(a, b, criterion, new Set(comparison.matches.map((m) => m[0]))),
+      ...unmatchedView(b, a, criterion, new Set(comparison.matches.map((m) => m[1]))),
     );
-    detail.replaceChildren(...content);
+    return view;
   }
 
   function matchView(a, unitA, b, unitB, similarity) {
@@ -157,11 +189,18 @@
     return pre;
   }
 
-  function unmatchedView(submission, other, matched) {
-    const left = submission.units.filter((_, k) => !matched.has(k));
+  function unmatchedView(submission, other, criterion, matched) {
+    // Only the units large enough for this criterion took part.
+    const eligible = submission.eligible[criterion.key] ?? [];
+    const left = eligible.filter((k) => !matched.has(k)).map((k) => submission.units[k]);
     if (left.length === 0) return [];
     const items = left.map((unit) =>
-      el("li", {}, `${unit.name} (${submission.files[unit.file].path}, ${unit.size} nodos)`),
+      el(
+        "li",
+        {},
+        `${unit.name} (${submission.files[unit.file].path}, ` +
+          `${unit.sizes[criterion.key]} ${criterion.unit})`,
+      ),
     );
     return [
       el(
