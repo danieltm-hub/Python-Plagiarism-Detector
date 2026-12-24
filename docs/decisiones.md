@@ -550,6 +550,9 @@ una comparación con los dos criterios de datos):
 
 ## D14 — Publicación de los reportes
 
+> **Sustituida por D15 para los reportes** (2026-12-23). Sigue vigente para la
+> página, que se publica en `gh-pages`, y para los reintentos del push.
+
 **Decisión:** cada comparación publica su reporte en GitHub Pages, en la rama
 `gh-pages`: `reportes/<id del run>/index.html`, más un índice
 `reportes/indice.json` que la página lee sin token. La página misma también se
@@ -573,3 +576,36 @@ artefacto del run.
   página siempre corresponde al código con que se generó el último reporte; el
   workflow `pagina.yml` la actualiza cuando cambia `web/` en la rama por
   defecto.
+
+## D15 — Resultados separados por persona
+
+**Decisión (2026-12-23):** cada persona usa la página con un token de su propio
+repositorio, público o privado, y solo ve los resultados de ese repositorio.
+
+**Cómo se hace:**
+- El repositorio de cada persona es una copia de este, creada como plantilla.
+  Los workflows corren en ella y con sus minutos de Actions.
+- «Comparar» guarda el reporte en la rama `resultados` de la copia
+  (`reportes/<id del run>/` y `reportes/indice.json`) y la página lo lee con el
+  token. Era la opción descartada en D14; ahora hace falta porque Pages es
+  público. Ya no se publican reportes en Pages.
+- La página común no propone ningún repositorio ni lista reportes sin token. Al
+  cambiar el token o el repositorio borra lo mostrado y descarta las respuestas
+  pendientes del anterior.
+- Solo acepta repositorios en los que la persona puede escribir, y avisa si la
+  copia es antigua (su `comparar.yml` no tiene la entrada `guardar`).
+- El token necesita además *Contents: Read-only*.
+
+*Descartadas:*
+- Calcular en el repositorio central y escribir en el de cada persona: habría
+  que entregar su token al workflow, y las ejecuciones serían públicas.
+- Leer los artefactos: caducan a los 30 días y vienen en zip.
+
+**Consecuencias:**
+- La privacidad la da GitHub, no la página: con una copia **pública**, sus runs,
+  artefactos y rama `resultados` los ve cualquiera. La página lo avisa y en ese
+  caso no marca *Guardar*.
+- El reporte se abre en `visor.html`, dentro de un `<iframe sandbox>` sin
+  `allow-same-origin` y sin red, porque contiene código de terceros y no debe
+  poder leer el token. El visor se niega a funcionar sin ese aislamiento.
+- Las copias no se actualizan solas.

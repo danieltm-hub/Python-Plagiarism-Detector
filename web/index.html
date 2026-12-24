@@ -15,15 +15,15 @@
 <header>
   <h1>Detector de plagio</h1>
   <p class="ayuda">Extrae el código de los repositorios de las entregas y compáralas con la
-  combinación de criterios que elijas. Los cálculos corren en GitHub Actions; los reportes
-  se publican en este sitio.</p>
+  combinación de criterios que elijas. Los cálculos corren en GitHub Actions, en tu propio
+  repositorio, y los resultados se quedan en él: este sitio no guarda nada.</p>
 </header>
 
 <section id="acceso">
   <h2>Acceso</h2>
   <div class="campos">
-    <label>Repositorio de ejecución
-      <input id="repositorio" placeholder="usuario/repositorio" autocomplete="off" spellcheck="false">
+    <label>Tu repositorio
+      <input id="repositorio" placeholder="tu-usuario/tu-copia-del-detector" autocomplete="off" spellcheck="false">
     </label>
     <label>Token de GitHub
       <input id="token" type="password" placeholder="github_pat_…" autocomplete="off" spellcheck="false">
@@ -36,21 +36,27 @@
     <button id="olvidar" type="button" class="secundario">Olvidar el token</button>
     <span id="estado-acceso" class="estado" role="status"></span>
   </div>
+  <p id="aviso-publico" class="aviso" hidden><strong>Tu repositorio es público:</strong> cualquiera
+    puede ver en GitHub sus ejecuciones, las extracciones y los reportes, con el código de las
+    entregas. Para que solo los veas tú, usa una copia privada.</p>
   <details>
-    <summary>¿Qué token necesito?</summary>
+    <summary>¿Cómo consigo mi repositorio y mi token?</summary>
     <ol>
+      <li><a href="https://github.com/new?template_owner=danieltm-hub&amp;template_name=Python-Plagiarism-Detector&amp;visibility=private"
+        target="_blank" rel="noopener noreferrer">Crea tu copia del detector</a> en tu cuenta.
+        Elige <em>Private</em> para que solo tú veas los resultados.</li>
       <li>Abre <a href="https://github.com/settings/personal-access-tokens/new" target="_blank"
-        rel="noopener noreferrer">Fine-grained tokens → Generate new token</a>.</li>
-      <li>En <em>Repository access</em> elige <em>Only select repositories</em> y marca solo el
-        repositorio de ejecución.</li>
+        rel="noopener noreferrer">Fine-grained tokens → Generate new token</a>. En <em>Repository
+        access</em> elige <em>Only select repositories</em> y marca solo tu copia.</li>
       <li>En <em>Permissions → Repository permissions</em> da a <em>Actions</em> el permiso
-        <em>Read and write</em> (lanzar y seguir los workflows). No hace falta nada más.</li>
+        <em>Read and write</em> (lanzar y seguir los cálculos) y a <em>Contents</em> el permiso
+        <em>Read-only</em> (leer tus reportes). No hace falta nada más.</li>
       <li>Ponle una caducidad corta. El token solo se guarda en este navegador y solo se envía a
-        <code>api.github.com</code>.</li>
+        <code>api.github.com</code>. No lo compartas: cada persona usa el suyo.</li>
     </ol>
-    <p>Para clonar repositorios privados de los alumnos, el repositorio de ejecución necesita
-    además el secreto <code>PLAGIO_TOKEN</code> (un token con lectura de contenidos de esos
-    repositorios): <em>Settings → Secrets and variables → Actions</em>.</p>
+    <p>Para clonar repositorios privados de los alumnos, tu copia necesita además el secreto
+    <code>PLAGIO_TOKEN</code> (un token con lectura de contenidos de esos repositorios):
+    <em>Settings → Secrets and variables → Actions</em>.</p>
   </details>
 </section>
 
@@ -111,9 +117,9 @@
     </details>
   </fieldset>
 
-  <label class="casilla"><input id="publicar" type="checkbox" checked> Publicar el reporte en
-    este sitio. <strong>Será público:</strong> cualquiera con el enlace verá el código de las
-    entregas y el ranking.</label>
+  <label class="casilla"><input id="guardar" type="checkbox"> Guardar el reporte en tu
+    repositorio (rama <code>resultados</code>) para verlo aquí. Si es público, lo verá cualquiera.
+    Sin marcar, queda solo como artefacto de la ejecución durante 30 días.</label>
   <div class="acciones">
     <button id="lanzar-comparacion" type="button">Lanzar la comparación</button>
     <span id="estado-comparacion" class="estado" role="status"></span>
@@ -133,12 +139,22 @@
 </section>
 
 <section id="reportes">
-  <h2>Reportes publicados</h2>
+  <h2>Tus reportes</h2>
+  <p id="estado-reporte" class="estado" role="status"></p>
   <table>
-    <thead><tr><th>Nombre</th><th>Publicado</th><th>Entregas</th><th>Parejas</th>
-      <th>Resaltadas</th><th>Criterios</th></tr></thead>
-    <tbody id="lista-reportes"><tr><td colspan="6" class="vacio">Cargando…</td></tr></tbody>
+    <thead><tr><th>Nombre</th><th>Guardado</th><th>Entregas</th><th>Parejas</th>
+      <th>Resaltadas</th><th>Criterios</th><th></th></tr></thead>
+    <tbody id="lista-reportes"><tr><td colspan="7" class="vacio">Comprueba el acceso para verlos.</td></tr></tbody>
   </table>
+</section>
+
+<section id="reporte" hidden>
+  <h2 id="titulo-reporte"></h2>
+  <div class="acciones">
+    <button id="descargar-reporte" type="button" class="secundario">Descargar</button>
+    <button id="cerrar-reporte" type="button" class="secundario">Cerrar</button>
+  </div>
+  <div id="marco-reporte"></div>
 </section>
 </main>
 <script src="app.js"></script>

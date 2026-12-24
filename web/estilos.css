@@ -275,3 +275,27 @@ td.vacio {
 .insignia.marcha {
   color: var(--marcha);
 }
+
+button.enlace {
+  padding: 0;
+  background: none;
+  color: var(--acento);
+  border: 0;
+  font-weight: normal;
+  text-decoration: underline;
+}
+
+.aviso {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--marcha);
+  border-radius: 6px;
+}
+
+#marco-reporte > iframe {
+  display: block;
+  width: 100%;
+  height: 85vh;
+  margin-top: 0.75rem;
+  border: 1px solid var(--borde);
+  border-radius: 6px;
+}

@@ -1,5 +1,5 @@
-# Publica la página de web/ en la raíz de la rama gh-pages (D14), sin tocar
-# los reportes ya publicados.
+# Publica la página de web/ en la rama gh-pages (D14). Las copias del
+# repositorio no necesitan la suya (D15): en ellas solo se publica a mano.
 name: Página
 
 on:
@@ -7,7 +7,7 @@ on:
     branches: [main]
     paths:
       - "web/**"
-      - ".github/scripts/publicar-sitio.sh"
+      - ".github/scripts/publicar-rama.sh"
       - ".github/workflows/pagina.yml"
   workflow_dispatch:
 
@@ -16,6 +16,7 @@ permissions:
 
 jobs:
   publicar:
+    if: github.event_name == 'workflow_dispatch' || github.repository == 'danieltm-hub/Python-Plagiarism-Detector'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -26,4 +27,4 @@ jobs:
           path: codigo
 
       - name: Publicar la página
-        run: bash codigo/.github/scripts/publicar-sitio.sh codigo
+        run: bash codigo/.github/scripts/publicar-rama.sh codigo

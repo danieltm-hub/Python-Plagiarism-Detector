@@ -1,8 +1,8 @@
-"""Placing a report in the GitHub Pages site (decision D14).
+"""Placing a report in the results branch of a repository (decision D15).
 
-The site is a checkout of the ``gh-pages`` branch. Every report goes to
+The site is a checkout of the ``resultados`` branch. Every report goes to
 ``reportes/<id>/index.html`` and gets an entry, newest first, in
-``reportes/indice.json``, which the web page reads without a token.
+``reportes/indice.json``, which the web page reads with the token of its owner.
 """
 
 from __future__ import annotations

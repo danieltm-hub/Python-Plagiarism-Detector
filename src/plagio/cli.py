@@ -3,7 +3,7 @@
 - ``plagio <carpeta>``: load, compare and report in one go.
 - ``plagio-extraer``: clone repositories (or read a folder) into an extraction.
 - ``plagio-comparar``: run a plan of criteria over an extraction.
-- ``plagio-publicar``: place a report in a checkout of the GitHub Pages site.
+- ``plagio-publicar``: place a report in a checkout of the results branch.
 
 Progress, loading errors and warnings go to stderr; the path of what was
 written goes to stdout, so that scripts can capture it.
@@ -354,12 +354,12 @@ def main_compare(argv: Sequence[str] | None = None) -> int:
 def build_publish_parser() -> argparse.ArgumentParser:
     parser = _new_parser(
         "plagio-publicar",
-        "Copia un reporte a una copia local del sitio de GitHub Pages (rama gh-pages) y "
+        "Copia un reporte a una copia local de la rama de resultados (rama resultados) y "
         "lo añade al índice de reportes.",
     )
     arguments = parser.add_argument_group("argumentos")
     arguments.add_argument("reporte", type=Path, help="archivo HTML del reporte")
-    arguments.add_argument("sitio", type=Path, help="carpeta con la rama gh-pages")
+    arguments.add_argument("sitio", type=Path, help="carpeta con la rama resultados")
     options = parser.add_argument_group("opciones")
     options.add_argument("--id", required=True, help="identificador del reporte (id del run)")
     options.add_argument(
