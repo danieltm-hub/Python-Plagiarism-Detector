@@ -83,3 +83,11 @@ def test_page_and_workflow_agree_on_the_results() -> None:
     assert set(re.findall(r"^ {6}(\w+)[:,]", sent, re.M)) | {"solicitud"} == declared
     assert 'const RAMA_RESULTADOS = "resultados";' in script
     assert "rama=resultados" in publisher
+
+
+def test_copies_do_not_run_the_automatic_workflows() -> None:
+    original = "github.repository == 'danieltm-hub/Python-Plagiarism-Detector'"
+    for name in ("ci.yml", "pagina.yml"):
+        workflow = (WORKFLOWS / name).read_text(encoding="utf-8")
+        jobs = workflow.split("jobs:")[1]
+        assert jobs.count("runs-on:") == jobs.count(original), name

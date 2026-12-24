@@ -1,3 +1,6 @@
+# Solo corre en el repositorio original: las copias de cada persona (D15) no
+# desarrollan el detector, y si son privadas la prueba de extremo a extremo no
+# puede clonarlas sin credenciales.
 name: CI
 
 on:
@@ -11,6 +14,7 @@ permissions:
 jobs:
   pruebas:
     name: Pruebas (Python ${{ matrix.python }})
+    if: github.repository == 'danieltm-hub/Python-Plagiarism-Detector'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -36,6 +40,7 @@ jobs:
 
   extremo-a-extremo:
     name: Extraer, comparar y guardar
+    if: github.repository == 'danieltm-hub/Python-Plagiarism-Detector'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
